@@ -10,6 +10,7 @@ export interface RuleEvalArticle {
   summary: string;
   author: string | null;
   url: string;
+  plainContent?: string;
 }
 
 export function evaluateCondition(condition: RuleCondition, article: RuleEvalArticle): boolean {
@@ -19,7 +20,7 @@ export function evaluateCondition(condition: RuleCondition, article: RuleEvalArt
       haystack = article.title || '';
       break;
     case 'content':
-      haystack = `${article.summary || ''} ${stripHtml(article.contentHtml || '')}`;
+      haystack = article.plainContent ?? `${article.summary || ''} ${stripHtml(article.contentHtml || '')}`;
       break;
     case 'author':
       haystack = article.author || '';
@@ -100,39 +101,29 @@ export function mapDbRule(row: {
   };
 }
 
-export async function applyRulesForUserArticles(
+interface DbRuleRow {
+  id: string;
+  name: string;
+  enabled: number;
+  scope_type: string;
+  scope_id: string | null;
+  match_mode: string;
+  conditions_json: string;
+  actions_json: string;
+  matches_count: number;
+  created_at: number;
+}
+
+function collectRuleStatements(
   db: D1Database,
   userId: string,
-  articles: RuleEvalArticle[]
-): Promise<number> {
-  if (articles.length === 0) return 0;
-
-  const { results: ruleRows } = await db
-    .prepare(
-      `SELECT id, name, enabled, scope_type, scope_id, match_mode, conditions_json, actions_json, matches_count, created_at
-       FROM rules WHERE user_id = ? AND enabled = 1`
-    )
-    .bind(userId)
-    .all<{
-      id: string;
-      name: string;
-      enabled: number;
-      scope_type: string;
-      scope_id: string | null;
-      match_mode: string;
-      conditions_json: string;
-      actions_json: string;
-      matches_count: number;
-      created_at: number;
-    }>();
-
-  if (!ruleRows || ruleRows.length === 0) return 0;
-  const rules = ruleRows.map(mapDbRule);
-
-  const statements: D1PreparedStatement[] = [];
-  const ruleMatchDeltas = new Map<string, number>();
+  rules: Rule[],
+  articles: RuleEvalArticle[],
+  now: number,
+  statements: D1PreparedStatement[],
+  ruleMatchDeltas: Map<string, number>
+): number {
   let totalMatches = 0;
-  const now = Date.now();
 
   for (const article of articles) {
     let markRead = false;
@@ -190,6 +181,14 @@ export async function applyRulesForUserArticles(
     }
   }
 
+  return totalMatches;
+}
+
+async function flushRuleStatements(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+  ruleMatchDeltas: Map<string, number>
+): Promise<void> {
   for (const [ruleId, delta] of ruleMatchDeltas) {
     statements.push(
       db
@@ -202,6 +201,112 @@ export async function applyRulesForUserArticles(
   for (let i = 0; i < statements.length; i += 80) {
     await db.batch(statements.slice(i, i + 80));
   }
+}
 
+export async function applyRulesForUserArticles(
+  db: D1Database,
+  userId: string,
+  articles: RuleEvalArticle[]
+): Promise<number> {
+  if (articles.length === 0) return 0;
+
+  const { results: ruleRows } = await db
+    .prepare(
+      `SELECT id, name, enabled, scope_type, scope_id, match_mode, conditions_json, actions_json, matches_count, created_at
+       FROM rules WHERE user_id = ? AND enabled = 1`
+    )
+    .bind(userId)
+    .all<DbRuleRow>();
+
+  if (!ruleRows || ruleRows.length === 0) return 0;
+  const rules = ruleRows.map(mapDbRule);
+
+  const preparedArticles = articles.map((a) => ({
+    ...a,
+    plainContent: a.plainContent ?? `${a.summary || ''} ${stripHtml(a.contentHtml || '')}`,
+  }));
+
+  const statements: D1PreparedStatement[] = [];
+  const ruleMatchDeltas = new Map<string, number>();
+  const now = Date.now();
+
+  const totalMatches = collectRuleStatements(
+    db,
+    userId,
+    rules,
+    preparedArticles,
+    now,
+    statements,
+    ruleMatchDeltas
+  );
+
+  await flushRuleStatements(db, statements, ruleMatchDeltas);
+  return totalMatches;
+}
+
+export async function applyRulesForFeedSubscribers(
+  db: D1Database,
+  feedId: string,
+  articles: Array<Omit<RuleEvalArticle, 'folderId' | 'plainContent'>>
+): Promise<number> {
+  if (articles.length === 0) return 0;
+
+  // Fetch all applicable enabled rules across all subscribers of this feed in a single query
+  const { results: rows } = await db
+    .prepare(
+      `SELECT
+         s.user_id, s.folder_id,
+         r.id, r.name, r.enabled, r.scope_type, r.scope_id, r.match_mode,
+         r.conditions_json, r.actions_json, r.matches_count, r.created_at
+       FROM subscriptions s
+       JOIN rules r ON r.user_id = s.user_id AND r.enabled = 1
+       WHERE s.feed_id = ?
+         AND (
+           r.scope_type = 'all'
+           OR (r.scope_type = 'feed' AND r.scope_id = s.feed_id)
+           OR (r.scope_type = 'folder' AND r.scope_id = s.folder_id)
+         )`
+    )
+    .bind(feedId)
+    .all<DbRuleRow & { user_id: string; folder_id: string | null }>();
+
+  if (!rows || rows.length === 0) return 0;
+
+  const rulesByUser = new Map<string, { folderId: string | null; rules: Rule[] }>();
+  for (const row of rows) {
+    let entry = rulesByUser.get(row.user_id);
+    if (!entry) {
+      entry = { folderId: row.folder_id, rules: [] };
+      rulesByUser.set(row.user_id, entry);
+    }
+    entry.rules.push(mapDbRule(row));
+  }
+
+  // Strip HTML once per article and reuse across all subscribers with rules
+  const plainByArticle = articles.map((a) => `${a.summary || ''} ${stripHtml(a.contentHtml || '')}`);
+
+  const statements: D1PreparedStatement[] = [];
+  const ruleMatchDeltas = new Map<string, number>();
+  const now = Date.now();
+  let totalMatches = 0;
+
+  for (const [userId, { folderId, rules }] of rulesByUser) {
+    const evalArticles: RuleEvalArticle[] = articles.map((a, idx) => ({
+      ...a,
+      folderId,
+      plainContent: plainByArticle[idx],
+    }));
+    totalMatches += collectRuleStatements(
+      db,
+      userId,
+      rules,
+      evalArticles,
+      now,
+      statements,
+      ruleMatchDeltas
+    );
+  }
+
+  await flushRuleStatements(db, statements, ruleMatchDeltas);
   return totalMatches;
 }

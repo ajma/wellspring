@@ -1,6 +1,6 @@
 import { generateId } from './auth';
 import { discoverFeedUrlsFromHtml, parseFeedContent, type ParsedFeed } from './rss';
-import { applyRulesForUserArticles, type RuleEvalArticle } from './rules';
+import { applyRulesForFeedSubscribers } from './rules';
 
 export interface FetchFeedResult {
   feedId: string;
@@ -175,20 +175,9 @@ export async function upsertFeedAndArticles(
     await db.batch(stmts.slice(i, i + 50));
   }
 
-  // Run rules for every user subscribed to this feed
+  // Run rules across all subscribers of this feed in a single batched pass
   if (newArticles.length > 0) {
-    const { results: subs } = await db
-      .prepare('SELECT user_id, folder_id FROM subscriptions WHERE feed_id = ?')
-      .bind(feedId)
-      .all<{ user_id: string; folder_id: string | null }>();
-
-    for (const sub of subs ?? []) {
-      const evalArticles: RuleEvalArticle[] = newArticles.map((a) => ({
-        ...a,
-        folderId: sub.folder_id,
-      }));
-      await applyRulesForUserArticles(db, sub.user_id, evalArticles);
-    }
+    await applyRulesForFeedSubscribers(db, feedId, newArticles);
   }
 
   return newArticles.length;
