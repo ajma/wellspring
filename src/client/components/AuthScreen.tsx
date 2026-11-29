@@ -54,7 +54,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               className="w-8 h-8 rounded-md flex items-center justify-center text-white"
               style={{ backgroundColor: 'var(--accent)' }}
             >
-              <Rss className="w-4 h-4" />
+              <Rss className="w-[18px] h-[18px]" />
             </div>
             <span className="font-semibold text-base tracking-tight">Wellspring Reader</span>
           </div>

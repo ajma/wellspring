@@ -93,9 +93,9 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5 sm:w-4 sm:h-4" />
           </button>
         </div>
 
@@ -217,7 +217,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                     color: preferences.theme === id ? 'var(--accent)' : 'var(--text-muted)',
                   }}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-4 h-4" />
                   {label}
                 </button>
               ))}
@@ -341,7 +341,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               className="px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)]"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-4 h-4" />
               Export OPML
             </a>
           </div>

@@ -507,13 +507,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 src={sub.iconUrl}
                 alt=""
                 draggable={false}
-                className="w-3.5 h-3.5 rounded-sm shrink-0 object-cover"
+                className="w-4 h-4 rounded-sm shrink-0 object-cover"
                 onError={(e) => {
                   (e.target as HTMLImageElement).style.display = 'none';
                 }}
               />
             ) : (
-              <Rss className="w-3 h-3 shrink-0 opacity-60" />
+              <Rss className="w-4 h-4 shrink-0 opacity-60" />
             )}
             <span className={`truncate ${sub.unreadCount > 0 ? 'font-medium' : ''}`}>
               {sub.title}
@@ -528,10 +528,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }
               }}
               title="Unsubscribe"
-              className="hidden group-hover:inline-flex p-0.5 rounded hover:text-[var(--danger)] cursor-pointer"
+              className="hidden group-hover:inline-flex p-1 rounded hover:text-[var(--danger)] cursor-pointer"
               style={{ color: 'var(--text-muted)' }}
             >
-              <Trash2 className="w-3 h-3" />
+              <Trash2 className="w-3.5 h-3.5" />
             </button>
             {sub.unreadCount > 0 && (
               <span
@@ -582,7 +582,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="touch-icon-btn p-2 md:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
           >
-            <Search className="w-4 h-4" />
+            <Search className="w-[18px] h-[18px] md:w-4 md:h-4" />
           </button>
           <button
             type="button"
@@ -591,7 +591,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="touch-action-btn px-2.5 py-1.5 md:px-2 md:py-1 rounded-md text-xs font-medium text-white inline-flex items-center gap-1 cursor-pointer"
             style={{ backgroundColor: 'var(--accent)' }}
           >
-            <Plus className="w-4 h-4 md:w-3.5 md:h-3.5" />
+            <Plus className="w-[18px] h-[18px] md:w-4 md:h-4" />
             <span>Add</span>
           </button>
           {isMobileDrawer && onCloseMobileDrawer && (
@@ -619,7 +619,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <span className="flex items-center gap-2">
-              <LayoutDashboard className="w-4 h-4 opacity-75" />
+              <LayoutDashboard className="w-[18px] h-[18px] md:w-4 md:h-4 opacity-75" />
               Dashboard
             </span>
           </button>
@@ -631,7 +631,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <span className="flex items-center gap-2">
-              <Inbox className="w-4 h-4 opacity-75" />
+              <Inbox className="w-[18px] h-[18px] md:w-4 md:h-4 opacity-75" />
               All Articles
             </span>
             {sidebar.counts.allUnread > 0 && (
@@ -648,7 +648,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <span className="flex items-center gap-2">
-              <Star className="w-4 h-4" style={{ color: 'var(--star)' }} />
+              <Star className="w-[18px] h-[18px] md:w-4 md:h-4" style={{ color: 'var(--star)' }} />
               Starred
             </span>
             {sidebar.counts.starred > 0 && (
@@ -665,7 +665,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
           >
             <span className="flex items-center gap-2">
-              <Bookmark className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+              <Bookmark className="w-[18px] h-[18px] md:w-4 md:h-4" style={{ color: 'var(--accent)' }} />
               Read Later
             </span>
             {sidebar.counts.readLater > 0 && (
@@ -729,7 +729,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
               >
-                <FolderPlus className="w-4 h-4 md:w-3.5 md:h-3.5" />
+                <FolderPlus className="w-[18px] h-[18px] md:w-4 md:h-4" />
               </button>
             </div>
           </div>
@@ -816,7 +816,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <ChevronRight
-                            className={`w-4 h-4 md:w-3.5 md:h-3.5 transition-transform duration-150 ${
+                            className={`w-[18px] h-[18px] md:w-4 md:h-4 transition-transform duration-150 ${
                               folder.collapsed ? '' : 'rotate-90'
                             }`}
                           />
@@ -824,12 +824,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <button
                           type="button"
                           onClick={() => onSelectStream({ type: 'folder', id: folder.id })}
-                          className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                         >
                           {folder.collapsed ? (
-                            <FolderIcon className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                            <FolderIcon className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0 opacity-75" />
                           ) : (
-                            <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                            <FolderOpen className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0 opacity-75" />
                           )}
                           <span className="truncate font-medium">{folder.name}</span>
                         </button>
@@ -844,10 +844,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             }
                           }}
                           title="Delete folder"
-                          className="hidden group-hover:inline-flex p-0.5 rounded hover:text-[var(--danger)] cursor-pointer"
+                          className="hidden group-hover:inline-flex p-1 rounded hover:text-[var(--danger)] cursor-pointer"
                           style={{ color: 'var(--text-muted)' }}
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                         {folder.unreadCount > 0 && (
                           <span className="text-xs font-semibold tabular-nums pr-1" style={{ color: 'var(--text-muted)' }}>
@@ -957,7 +957,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onClick={() => onSelectStream({ type: 'tag', id: tag.id })}
                       className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                     >
-                      <TagIcon className="w-3.5 h-3.5 shrink-0" style={{ color: tag.color }} />
+                      <TagIcon className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0" style={{ color: tag.color }} />
                       <span className="truncate">{tag.name}</span>
                     </button>
                     <div className="flex items-center gap-1 shrink-0">
@@ -969,10 +969,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           }
                         }}
                         title="Delete tag"
-                        className="hidden group-hover:inline-flex p-0.5 rounded hover:text-[var(--danger)] cursor-pointer"
+                        className="hidden group-hover:inline-flex p-1 rounded hover:text-[var(--danger)] cursor-pointer"
                         style={{ color: 'var(--text-muted)' }}
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                       {tag.articleCount > 0 && (
                         <span className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -998,7 +998,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             style={{ color: 'var(--text-secondary)' }}
             title="Rules & mute filters"
           >
-            <Sliders className="w-4 h-4 md:w-3.5 md:h-3.5" />
+            <Sliders className="w-[18px] h-[18px] md:w-4 md:h-4" />
             <span>Rules</span>
           </button>
           <button
@@ -1008,7 +1008,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             style={{ color: 'var(--text-secondary)' }}
             title="Preferences & OPML"
           >
-            <Settings className="w-4 h-4 md:w-3.5 md:h-3.5" />
+            <Settings className="w-[18px] h-[18px] md:w-4 md:h-4" />
             <span>Prefs</span>
           </button>
           <button
@@ -1018,7 +1018,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             style={{ color: 'var(--text-secondary)' }}
             title="Keyboard shortcuts (?)"
           >
-            <Keyboard className="w-4 h-4 md:w-3.5 md:h-3.5" />
+            <Keyboard className="w-[18px] h-[18px] md:w-4 md:h-4" />
             <span>Keys</span>
           </button>
         </div>
@@ -1050,9 +1050,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onLogout}
               title="Sign out"
-              className="p-1 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+              className="touch-icon-btn p-2 md:p-1.5 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-[18px] h-[18px] md:w-4 md:h-4" />
             </button>
           </div>
         </div>

@@ -40,8 +40,8 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
   onMarkBelowRead,
 }) => {
   const btnClass =
-    'touch-action-btn inline-flex items-center gap-1.5 sm:gap-1 px-2.5 sm:px-2 py-2 sm:py-1 rounded-md sm:rounded text-xs font-medium leading-none shrink-0 whitespace-nowrap transition-colors cursor-pointer hover:bg-[var(--bg-hover)]';
-
+    'touch-action-btn inline-flex items-center gap-1.5 px-2.5 sm:px-2 py-2 sm:py-1 rounded-md sm:rounded text-xs font-medium leading-none shrink-0 whitespace-nowrap transition-colors cursor-pointer hover:bg-[var(--bg-hover)]';
+  const iconClass = 'w-[18px] h-[18px] sm:w-4 sm:h-4';
   const unreadLocked = article.isRead && !canMarkArticleUnread(article);
 
   return (
@@ -56,7 +56,7 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         className={btnClass}
         style={{ color: article.isStarred ? 'var(--star)' : 'var(--text-secondary)' }}
       >
-        <Star className="w-3.5 h-3.5" fill={article.isStarred ? 'currentColor' : 'none'} />
+        <Star className={iconClass} fill={article.isStarred ? 'currentColor' : 'none'} />
         <span>{article.isStarred ? 'Starred' : 'Star'}</span>
       </button>
 
@@ -67,7 +67,7 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         className={btnClass}
         style={{ color: article.isReadLater ? 'var(--accent)' : 'var(--text-secondary)' }}
       >
-        <Bookmark className="w-3.5 h-3.5" fill={article.isReadLater ? 'currentColor' : 'none'} />
+        <Bookmark className={iconClass} fill={article.isReadLater ? 'currentColor' : 'none'} />
         <span>{article.isReadLater ? 'Saved' : 'Read later'}</span>
       </button>
 
@@ -83,9 +83,9 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         className={`${btnClass} ${unreadLocked ? 'opacity-45 !cursor-not-allowed hover:!bg-transparent' : ''}`}
       >
         {article.isRead ? (
-          <Circle className="w-3.5 h-3.5" />
+          <Circle className={iconClass} />
         ) : (
-          <CheckCircle2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+          <CheckCircle2 className={iconClass} style={{ color: 'var(--accent)' }} />
         )}
         <span>{article.isRead ? (unreadLocked ? 'Read' : 'Keep unread') : 'Mark read'}</span>
       </button>
@@ -98,7 +98,7 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         className={btnClass}
         style={{ color: showMobilized ? 'var(--accent)' : 'var(--text-secondary)' }}
       >
-        <FileText className="w-3.5 h-3.5" />
+        <FileText className={iconClass} />
         <span>{mobilizing ? 'Loading…' : showMobilized ? 'Full text' : 'Mobilize'}</span>
       </button>
 
@@ -108,7 +108,7 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         title="Manage tags (t)"
         className={btnClass}
       >
-        <TagIcon className="w-3.5 h-3.5" />
+        <TagIcon className={iconClass} />
         <span>Tag{article.tags.length > 0 ? ` (${article.tags.length})` : ''}</span>
       </button>
 
@@ -119,7 +119,7 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
           title="Mark this and all above as read (Ctrl+m)"
           className={btnClass}
         >
-          <ArrowUpToLine className="w-3.5 h-3.5" />
+          <ArrowUpToLine className={iconClass} />
           <span className="hidden sm:inline">Read above</span>
         </button>
       )}
@@ -131,7 +131,7 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
           title="Mark this and all below as read (Shift+m)"
           className={btnClass}
         >
-          <ArrowDownToLine className="w-3.5 h-3.5" />
+          <ArrowDownToLine className={iconClass} />
           <span className="hidden sm:inline">Read below</span>
         </button>
       )}
@@ -142,7 +142,7 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         title="Open original page (v)"
         className={btnClass}
       >
-        <ExternalLink className="w-3.5 h-3.5" />
+        <ExternalLink className={iconClass} />
         <span className="hidden sm:inline">Original</span>
       </button>
     </div>

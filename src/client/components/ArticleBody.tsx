@@ -103,7 +103,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
           }}
         >
           <span className="inline-flex items-center gap-1.5 font-medium">
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-4 h-4" />
             Full article extracted via Mobilizer
           </span>
           <button
@@ -125,7 +125,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
             color: 'var(--text-secondary)',
           }}
         >
-          <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--accent)' }} />
+          <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--accent)' }} />
           Extracting full article text from {domain || 'source'}…
         </div>
       )}
@@ -148,21 +148,21 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
             backgroundColor: 'var(--bg-chrome)',
           }}
         >
-          <ExternalLink className="w-3.5 h-3.5" />
+          <ExternalLink className="w-4 h-4" />
           Visit {domain || 'original page'}
         </a>
         <button
           type="button"
           onClick={onToggleMobilized}
           disabled={mobilizing}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer disabled:opacity-60"
+          className="touch-action-btn inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer disabled:opacity-60"
           style={{
             borderColor: showMobilized ? 'var(--accent)' : 'var(--border-strong)',
             color: showMobilized ? 'var(--accent)' : 'var(--text-secondary)',
             backgroundColor: showMobilized ? 'var(--accent-subtle)' : 'transparent',
           }}
         >
-          <FileText className="w-3.5 h-3.5" />
+          <FileText className="w-4 h-4" />
           {showMobilized ? 'Showing full text' : 'Load full content'} <kbd className="ml-1">w</kbd>
         </button>
       </div>

@@ -171,13 +171,13 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
             >
               {swipeIndicator.direction === 'prev' ? (
                 <>
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <ChevronLeft className="w-4 h-4" />
                   <span>Previous</span>
                 </>
               ) : (
                 <>
                   <span>Next</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-4 h-4" />
                 </>
               )}
             </div>

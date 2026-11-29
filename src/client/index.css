@@ -55,6 +55,26 @@ a {
   touch-action: manipulation;
 }
 
+/* Uniform optical line thickness across all Lucide icons regardless of size */
+:where(svg.lucide) {
+  stroke-width: 1.7px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+:where(
+  svg.lucide path,
+  svg.lucide circle,
+  svg.lucide rect,
+  svg.lucide line,
+  svg.lucide polyline,
+  svg.lucide polygon,
+  svg.lucide ellipse
+) {
+  vector-effect: non-scaling-stroke;
+}
+
 /* Comfortable touch ergonomics on phones & tablets without bloating desktop mouse density */
 .touch-icon-btn {
   display: inline-flex;

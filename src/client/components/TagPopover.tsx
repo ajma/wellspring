@@ -67,9 +67,9 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5 sm:w-4 sm:h-4" />
           </button>
         </div>
 
@@ -99,7 +99,7 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
                 className="px-2.5 py-1.5 rounded text-xs font-medium text-white inline-flex items-center gap-1 cursor-pointer"
                 style={{ backgroundColor: 'var(--accent)' }}
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
                 Add
               </button>
             )}

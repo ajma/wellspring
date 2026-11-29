@@ -108,7 +108,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {!isDashboard && (
             <div className="relative hidden md:block">
               <Search
-                className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 style={{ color: 'var(--text-muted)' }}
               />
               <input
@@ -123,7 +123,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   }
                 }}
                 placeholder="Search (/)…"
-                className="w-40 lg:w-52 pl-8 pr-6 py-1 text-xs rounded-md border outline-none focus:border-[var(--accent)]"
+                className="w-40 lg:w-52 pl-8 pr-7 py-1 text-xs rounded-md border outline-none focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: 'var(--bg-chrome)',
                   borderColor: 'var(--border)',
@@ -137,7 +137,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
@@ -230,7 +230,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                       color: active ? 'var(--accent)' : 'var(--text-muted)',
                     }}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    <Icon className="w-4 h-4" />
                   </button>
                 );
               })}
@@ -258,7 +258,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="touch-action-btn px-2.5 py-2 md:py-1 rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             >
-              <CheckCheck className="w-5 h-5 md:w-3.5 md:h-3.5" style={{ color: 'var(--accent)' }} />
+              <CheckCheck className="w-5 h-5 md:w-4 md:h-4" style={{ color: 'var(--accent)' }} />
               <span className="hidden lg:inline">Mark all read</span>
             </button>
           )}
@@ -273,7 +273,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <div className="relative flex-1">
             <Search
-              className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-[18px] h-[18px] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
               style={{ color: 'var(--text-muted)' }}
             />
             <input
@@ -282,7 +282,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Search articles…"
-              className="w-full pl-8 pr-8 py-1.5 text-sm rounded-md border outline-none focus:border-[var(--accent)]"
+              className="w-full pl-9 pr-9 py-2 text-sm rounded-md border outline-none focus:border-[var(--accent)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-strong)',
@@ -293,10 +293,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded"
                 style={{ color: 'var(--text-muted)' }}
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-[18px] h-[18px]" />
               </button>
             )}
           </div>
@@ -361,9 +361,9 @@ export const TopBar: React.FC<TopBarProps> = ({
               }}
             >
               {sortOrder === 'newest' ? (
-                <ArrowDownWideNarrow className="w-4 h-4" />
+                <ArrowDownWideNarrow className="w-[18px] h-[18px]" />
               ) : (
-                <ArrowUpNarrowWide className="w-4 h-4" />
+                <ArrowUpNarrowWide className="w-[18px] h-[18px]" />
               )}
             </button>
           </div>
@@ -380,13 +380,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                   type="button"
                   onClick={() => onChangeView(mode)}
                   title={label}
-                  className="touch-icon-btn min-w-9 min-h-9 p-2 rounded-md transition-colors cursor-pointer"
+                  className="touch-icon-btn min-w-10 min-h-10 p-2 rounded-md transition-colors cursor-pointer"
                   style={{
                     backgroundColor: active ? 'var(--accent-subtle)' : 'transparent',
                     color: active ? 'var(--accent)' : 'var(--text-muted)',
                   }}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-[18px] h-[18px]" />
                 </button>
               );
             })}

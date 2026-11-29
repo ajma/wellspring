@@ -365,7 +365,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                   }`}
                   style={{ color: article.isRead ? 'var(--text-muted)' : 'var(--accent)' }}
                 >
-                  {article.isRead ? <Circle className="w-3.5 h-3.5 opacity-60" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  {article.isRead ? <Circle className="w-4 h-4 opacity-60" /> : <CheckCircle2 className="w-4 h-4" />}
                 </button>
                 <button
                   type="button"
@@ -377,7 +377,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                   className="shrink-0 p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer transition-transform duration-150 active:scale-90"
                   style={{ color: article.isStarred ? 'var(--star)' : 'var(--text-muted)' }}
                 >
-                  <Star className="w-3.5 h-3.5" fill={article.isStarred ? 'currentColor' : 'none'} />
+                  <Star className="w-4 h-4" fill={article.isStarred ? 'currentColor' : 'none'} />
                 </button>
                 <button
                   type="button"
@@ -389,7 +389,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                   className="shrink-0 p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer transition-transform duration-150 active:scale-90"
                   style={{ color: article.isReadLater ? 'var(--accent)' : 'var(--text-muted)' }}
                 >
-                  <Bookmark className="w-3.5 h-3.5" fill={article.isReadLater ? 'currentColor' : 'none'} />
+                  <Bookmark className="w-4 h-4" fill={article.isReadLater ? 'currentColor' : 'none'} />
                 </button>
 
                 {/* Feed source */}
@@ -452,7 +452,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                   title="Open original (v)"
                   className="inline-flex shrink-0 p-1 rounded opacity-40 hover:opacity-100 cursor-pointer"
                 >
-                  <ExternalLink className="w-3.5 h-3.5" />
+                  <ExternalLink className="w-4 h-4" />
                 </button>
 
                 {/* Relative date */}

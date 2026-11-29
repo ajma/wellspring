@@ -197,7 +197,11 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
                     }`}
                     style={{ color: article.isRead ? 'var(--text-muted)' : 'var(--accent)' }}
                   >
-                    {article.isRead ? <Circle className="w-4 h-4 md:w-3.5 md:h-3.5" /> : <CheckCircle2 className="w-4 h-4 md:w-3.5 md:h-3.5" />}
+                    {article.isRead ? (
+                      <Circle className="w-[18px] h-[18px] md:w-4 md:h-4" />
+                    ) : (
+                      <CheckCircle2 className="w-[18px] h-[18px] md:w-4 md:h-4" />
+                    )}
                   </button>
                   <button
                     type="button"
@@ -206,10 +210,10 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
                       onToggleReadLater(article);
                     }}
                     title="Read later (l)"
-                    className="touch-icon-btn p-1.5 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: article.isReadLater ? 'var(--accent)' : 'var(--text-muted)' }}
                   >
-                    <Bookmark className="w-4 h-4 md:w-3.5 md:h-3.5" fill={article.isReadLater ? 'currentColor' : 'none'} />
+                    <Bookmark className="w-[18px] h-[18px] md:w-4 md:h-4" fill={article.isReadLater ? 'currentColor' : 'none'} />
                   </button>
                   <button
                     type="button"
@@ -218,10 +222,10 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
                       onToggleStar(article);
                     }}
                     title="Star (f)"
-                    className="touch-icon-btn p-1.5 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                    className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: article.isStarred ? 'var(--star)' : 'var(--text-muted)' }}
                   >
-                    <Star className="w-4 h-4 md:w-3.5 md:h-3.5" fill={article.isStarred ? 'currentColor' : 'none'} />
+                    <Star className="w-[18px] h-[18px] md:w-4 md:h-4" fill={article.isStarred ? 'currentColor' : 'none'} />
                   </button>
                   <span className="tabular-nums ml-1" style={{ color: 'var(--text-muted)' }}>
                     {formatRelativeTime(article.publishedAt)}
@@ -342,7 +346,7 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
           </>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center" style={{ color: 'var(--text-muted)' }}>
-            <BookOpen className="w-8 h-8 mb-3 opacity-40" />
+            <BookOpen className="w-10 h-10 mb-3 opacity-35" />
             <p className="text-sm">Select an article or press <kbd>j</kbd> to start reading.</p>
           </div>
         )}

@@ -151,7 +151,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
               style={{ color: 'var(--accent)' }}
             >
-              Read all <ArrowRight className="w-3.5 h-3.5" />
+              Read all <ArrowRight className="w-4 h-4" />
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
@@ -239,7 +239,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }`}
                   style={{ color: article.isRead ? 'var(--text-muted)' : 'var(--accent)' }}
                 >
-                  {article.isRead ? <Circle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+                  {article.isRead ? (
+                    <Circle className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
+                  ) : (
+                    <CheckCircle2 className="w-[18px] h-[18px] sm:w-4 sm:h-4" />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -248,7 +252,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: article.isReadLater ? 'var(--accent)' : 'var(--text-muted)' }}
                 >
-                  <Bookmark className="w-4 h-4" fill={article.isReadLater ? 'currentColor' : 'none'} />
+                  <Bookmark className="w-[18px] h-[18px] sm:w-4 sm:h-4" fill={article.isReadLater ? 'currentColor' : 'none'} />
                 </button>
                 <button
                   type="button"
@@ -257,7 +261,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ color: article.isStarred ? 'var(--star)' : 'var(--text-muted)' }}
                 >
-                  <Star className="w-4 h-4" fill={article.isStarred ? 'currentColor' : 'none'} />
+                  <Star className="w-[18px] h-[18px] sm:w-4 sm:h-4" fill={article.isStarred ? 'currentColor' : 'none'} />
                 </button>
               </div>
               {article.thumbnailUrl && (

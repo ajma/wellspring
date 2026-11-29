@@ -162,18 +162,18 @@ export const RulesModal: React.FC<RulesModalProps> = ({
               type="button"
               onClick={handleRunNow}
               disabled={running || rules.length === 0}
-              className="px-2.5 py-1 rounded text-xs font-medium border inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
+              className="touch-action-btn px-2.5 py-1.5 sm:py-1 rounded text-xs font-medium border inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
               style={{ borderColor: 'var(--border-strong)' }}
             >
-              {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+              {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               Run on unread now
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
             </button>
           </div>
         </div>
@@ -202,7 +202,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                     style={{ color: 'var(--accent)' }}
                   >
                     <span>Upgrade</span>
-                    <ArrowUpRight className="w-3 h-3" />
+                    <ArrowUpRight className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
@@ -346,9 +346,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setConditions((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                      className="touch-icon-btn p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -361,7 +361,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                 className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
                 style={{ color: 'var(--accent)' }}
               >
-                <Plus className="w-3.5 h-3.5" /> Add condition
+                <Plus className="w-4 h-4" /> Add condition
               </button>
             </div>
 

@@ -144,9 +144,9 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5 sm:w-4 sm:h-4" />
           </button>
         </div>
 
@@ -173,7 +173,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 color: tab === id ? 'var(--accent)' : 'var(--text-muted)',
               }}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-4 h-4" />
               {label}
             </button>
           ))}
@@ -203,7 +203,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 style={{ color: 'var(--accent)' }}
               >
                 <span>Upgrade</span>
-                <ArrowUpRight className="w-3 h-3" />
+                <ArrowUpRight className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
@@ -329,7 +329,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
-                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                   {busy ? 'Discovering & fetching…' : 'Subscribe'}
                 </button>
               </div>
@@ -426,7 +426,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
-                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                   {busy ? 'Subscribing…' : `Subscribe to ${selectedStarters.size} feeds`}
                 </button>
               </div>
@@ -499,7 +499,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
-                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                   {busy ? 'Importing…' : 'Import OPML'}
                 </button>
               </div>

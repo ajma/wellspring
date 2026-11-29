@@ -40,9 +40,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ onClose }) => {
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-5 h-5 sm:w-4 sm:h-4" />
           </button>
         </div>
 
