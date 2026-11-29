@@ -4,7 +4,7 @@ import { authRoutes } from './routes/auth';
 import { feedRoutes } from './routes/feeds';
 import { articleRoutes } from './routes/articles';
 import { rulesAndTagsRoutes } from './routes/rules';
-import { refreshStaleFeedsForCron } from './feeds-service';
+import { refreshStaleFeedsForCron, runCronMaintenance } from './feeds-service';
 
 const app = new Hono<AppContext>();
 
@@ -36,6 +36,8 @@ export default {
     return app.fetch(request, env, ctx);
   },
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(refreshStaleFeedsForCron(env.DB, 15));
+    ctx.waitUntil(
+      Promise.all([refreshStaleFeedsForCron(env.DB, 25), runCronMaintenance(env.DB)])
+    );
   },
 };

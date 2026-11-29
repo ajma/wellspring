@@ -352,6 +352,7 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
 
   const batchSize = Math.max(1, Math.min(20, Number(body.batchSize) || 15));
   const excludeSet = new Set(body.excludeIds ?? []);
+  const freshnessCooldownMs = 3 * 60 * 1000; // Avoid re-fetching feeds refreshed within 3 minutes
 
   const where: string[] = ['s.user_id = ?'];
   const binds: unknown[] = [user.id];
@@ -361,6 +362,9 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
   }
   if (body.onlyUnfetched) {
     where.push('f.last_fetched_at IS NULL');
+  } else {
+    where.push('(f.last_fetched_at IS NULL OR f.last_fetched_at < ?)');
+    binds.push(Date.now() - freshnessCooldownMs);
   }
 
   const { results: subs } = await c.env.DB.prepare(

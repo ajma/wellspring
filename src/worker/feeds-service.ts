@@ -233,21 +233,34 @@ export async function refreshFeedById(db: D1Database, feedId: string, force = fa
   }
 }
 
-export async function refreshStaleFeedsForCron(db: D1Database, batchSize = 12): Promise<void> {
-  const staleBefore = Date.now() - 10 * 60 * 1000; // 10 minutes
+const CRON_HEALTHY_STALE_MS = 10 * 60 * 1000; // 10 minutes
+const CRON_ERROR_BACKOFF_MS = 60 * 60 * 1000; // 60 minutes for failing feeds
+
+export async function refreshStaleFeedsForCron(db: D1Database, batchSize = 25): Promise<void> {
+  const now = Date.now();
+  const healthyStaleBefore = now - CRON_HEALTHY_STALE_MS;
+  const errorStaleBefore = now - CRON_ERROR_BACKOFF_MS;
+
   const { results: feeds } = await db
     .prepare(
       `SELECT DISTINCT f.id
        FROM feeds f
        JOIN subscriptions s ON s.feed_id = f.id
-       WHERE f.last_fetched_at IS NULL OR f.last_fetched_at < ?
+       WHERE f.last_fetched_at IS NULL
+          OR (f.last_error IS NULL AND f.last_fetched_at < ?)
+          OR (f.last_error IS NOT NULL AND f.last_fetched_at < ?)
        ORDER BY COALESCE(f.last_fetched_at, 0) ASC
        LIMIT ?`
     )
-    .bind(staleBefore, batchSize)
+    .bind(healthyStaleBefore, errorStaleBefore, batchSize)
     .all<{ id: string }>();
 
-  if (!feeds || feeds.length === 0) return;
+  if (feeds && feeds.length > 0) {
+    await runWithConcurrency(feeds, 6, (f) => refreshFeedById(db, f.id, false));
+  }
+}
 
-  await Promise.allSettled(feeds.map((f) => refreshFeedById(db, f.id, false)));
+export async function runCronMaintenance(db: D1Database): Promise<void> {
+  // Prune expired auth sessions
+  await db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(Date.now()).run();
 }
