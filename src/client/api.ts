@@ -136,6 +136,7 @@ export const api = {
     sort: SortOrder;
     q?: string;
     limit?: number;
+    cursor?: string | null;
     offset?: number;
   }) => {
     const sp = new URLSearchParams();
@@ -145,8 +146,11 @@ export const api = {
     sp.set('sort', params.sort);
     if (params.q) sp.set('q', params.q);
     if (params.limit) sp.set('limit', String(params.limit));
-    if (params.offset) sp.set('offset', String(params.offset));
-    return request<{ articles: Article[]; hasMore: boolean }>(`/api/articles?${sp.toString()}`);
+    if (params.cursor) sp.set('cursor', params.cursor);
+    else if (params.offset) sp.set('offset', String(params.offset));
+    return request<{ articles: Article[]; hasMore: boolean; nextCursor: string | null }>(
+      `/api/articles?${sp.toString()}`
+    );
   },
   getArticleById: (articleId: string) =>
     request<{ article: Article }>(`/api/articles/${encodeURIComponent(articleId)}`),

@@ -61,6 +61,7 @@ export const App: React.FC = () => {
   const [highlightedSidebarKey, setHighlightedSidebarKey] = useState<string | null>(null);
   const [articles, setArticles] = useState<Article[]>([]);
   const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingArticles, setLoadingArticles] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -309,7 +310,7 @@ export const App: React.FC = () => {
 
   // Load articles for active stream
   const loadArticles = useCallback(
-    async (offset = 0, append = false) => {
+    async (cursor: string | null = null, append = false) => {
       if (!user) return;
       if (append) setLoadingMore(true);
       else setLoadingArticles(true);
@@ -323,10 +324,13 @@ export const App: React.FC = () => {
           sort: preferences.sortOrder,
           q: debouncedQuery || undefined,
           limit: 50,
-          offset,
+          cursor: append ? cursor : undefined,
         });
         if (append) {
-          setArticles((prev) => [...prev, ...res.articles]);
+          setArticles((prev) => {
+            const seen = new Set(prev.map((a) => a.id));
+            return [...prev, ...res.articles.filter((a) => !seen.has(a.id))];
+          });
         } else {
           setArticles(res.articles);
           const pendingId = pendingArticleIdRef.current;
@@ -349,6 +353,7 @@ export const App: React.FC = () => {
           }
         }
         setHasMore(res.hasMore);
+        setNextCursor(res.nextCursor);
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Failed to load articles');
         pendingArticleIdRef.current = null;
@@ -361,7 +366,7 @@ export const App: React.FC = () => {
   );
 
   useEffect(() => {
-    void loadArticles(0, false);
+    void loadArticles(null, false);
   }, [loadArticles]);
 
   // Browser Back / Forward (popstate) handler
@@ -720,7 +725,7 @@ export const App: React.FC = () => {
             totalErrors > 0 ? ` (${totalErrors} failed)` : ''
           }`
         );
-        await loadArticles(0, false);
+        await loadArticles(null, false);
       }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Background feed sync failed');
@@ -775,7 +780,7 @@ export const App: React.FC = () => {
             : `Refreshed ${doneIds.length} feeds · up to date${totalErrors > 0 ? ` (${totalErrors} failed)` : ''}`
         );
       }
-      await loadArticles(0, false);
+      await loadArticles(null, false);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Refresh failed');
     } finally {
@@ -1205,7 +1210,9 @@ export const App: React.FC = () => {
     onMarkBelowRead: (idx: number) => void handleMarkBatchDirection(idx, 'below'),
     hasMore,
     loadingMore,
-    onLoadMore: () => void loadArticles(articles.length, true),
+    onLoadMore: () => {
+      if (nextCursor) void loadArticles(nextCursor, true);
+    },
   };
 
   const sidebarProps = {
@@ -1305,7 +1312,7 @@ export const App: React.FC = () => {
           setSidebar(res.sidebar);
         }
         if (activeStream.type === 'folder') {
-          void loadArticles(0, false);
+          void loadArticles(null, false);
         }
       } catch {
         void refreshSidebar();
@@ -1571,7 +1578,7 @@ export const App: React.FC = () => {
             if (activeStream.type === 'dashboard') {
               setActiveStream({ type: 'all' });
             } else {
-              void loadArticles(0, false);
+              void loadArticles(null, false);
             }
           }}
           onClose={() => setShowAddFeed(false)}
@@ -1587,7 +1594,7 @@ export const App: React.FC = () => {
           onRulesApplied={(newSidebar, msg) => {
             setSidebar(newSidebar);
             pushToast(msg);
-            void loadArticles(0, false);
+            void loadArticles(null, false);
           }}
           onClose={() => setShowRules(false)}
         />

@@ -25,7 +25,8 @@ articleRoutes.get('/', async (c) => {
   const sort = c.req.query('sort') || 'newest'; // 'newest' | 'oldest'
   const q = (c.req.query('q') || '').trim();
   const limit = Math.max(1, Math.min(100, Number(c.req.query('limit')) || 50));
-  const offset = Math.max(0, Number(c.req.query('offset')) || 0);
+  const cursorParam = (c.req.query('cursor') || '').trim();
+  const offset = cursorParam ? 0 : Math.max(0, Number(c.req.query('offset')) || 0);
 
   const where: string[] = ['s.user_id = ?'];
   const binds: unknown[] = [user.id, user.id]; // first bind for LEFT JOIN ua, second for s.user_id
@@ -78,6 +79,21 @@ articleRoutes.get('/', async (c) => {
 
   const orderDir = sort === 'oldest' ? 'ASC' : 'DESC';
 
+  if (cursorParam) {
+    const sepIdx = cursorParam.indexOf(':');
+    if (sepIdx > 0) {
+      const cursorPub = Number(cursorParam.slice(0, sepIdx));
+      const cursorId = cursorParam.slice(sepIdx + 1);
+      if (Number.isFinite(cursorPub) && cursorId) {
+        const cmp = sort === 'oldest' ? '>' : '<';
+        where.push(`(a.published_at ${cmp} ? OR (a.published_at = ? AND a.id ${cmp} ?))`);
+        binds.push(cursorPub, cursorPub, cursorId);
+      }
+    }
+  }
+
+  const limitClause = offset > 0 ? 'LIMIT ? OFFSET ?' : 'LIMIT ?';
+
   const sql = `
     SELECT
       a.id, a.feed_id, a.url, a.title, a.author, a.summary, a.content_html,
@@ -95,11 +111,15 @@ articleRoutes.get('/', async (c) => {
     JOIN feeds f ON f.id = a.feed_id
     LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
     WHERE ${where.join(' AND ')}
-    ORDER BY a.published_at ${orderDir}, a.created_at ${orderDir}
-    LIMIT ? OFFSET ?
+    ORDER BY a.published_at ${orderDir}, a.id ${orderDir}
+    ${limitClause}
   `;
 
-  binds.push(limit + 1, offset);
+  if (offset > 0) {
+    binds.push(limit + 1, offset);
+  } else {
+    binds.push(limit + 1);
+  }
 
   const { results: rows } = await c.env.DB.prepare(sql)
     .bind(...binds)
@@ -170,7 +190,10 @@ articleRoutes.get('/', async (c) => {
     tags: tagsByArticle.get(r.id) ?? [],
   }));
 
-  return c.json({ articles, hasMore });
+  const lastRow = pageRows[pageRows.length - 1];
+  const nextCursor = hasMore && lastRow ? `${lastRow.published_at}:${lastRow.id}` : null;
+
+  return c.json({ articles, hasMore, nextCursor });
 });
 
 articleRoutes.get('/:id', async (c) => {
