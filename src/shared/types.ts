@@ -27,6 +27,7 @@ export interface UserPreferences {
   fontSize: number; // px, default 16 (range 13-22)
   fontFamily: FontFamily;
   markReadOnOpen: boolean;
+  markReadOnScroll: boolean;
   sortOrder: SortOrder;
   filterMode: FilterMode;
   sidebarFilterMode: FilterMode;
@@ -41,6 +42,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   fontSize: 16,
   fontFamily: 'sans',
   markReadOnOpen: true,
+  markReadOnScroll: false,
   sortOrder: 'newest',
   filterMode: 'unread',
   sidebarFilterMode: 'all',

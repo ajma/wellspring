@@ -308,7 +308,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
             </div>
           </div>
 
-          {/* Auto mark read */}
+          {/* Auto mark read on open */}
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="font-medium">Mark read when opened</div>
@@ -320,6 +320,22 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               type="checkbox"
               checked={preferences.markReadOnOpen}
               onChange={(e) => onUpdate({ markReadOnOpen: e.target.checked })}
+              className="w-4 h-4 cursor-pointer"
+            />
+          </div>
+
+          {/* Mark read on scroll */}
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="font-medium">Mark read on scroll</div>
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Mark articles read automatically as you scroll past them
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={preferences.markReadOnScroll}
+              onChange={(e) => onUpdate({ markReadOnScroll: e.target.checked })}
               className="w-4 h-4 cursor-pointer"
             />
           </div>

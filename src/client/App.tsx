@@ -36,6 +36,7 @@ import { RulesModal } from './components/RulesModal';
 import { PreferencesModal } from './components/PreferencesModal';
 import { ToastStack, type ToastItem } from './components/ToastStack';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { useMarkReadOnScroll } from './hooks/useMarkReadOnScroll';
 
 const EMPTY_SIDEBAR: SidebarSnapshot = {
   folders: [],
@@ -1133,6 +1134,64 @@ export const App: React.FC = () => {
       showPreferences ||
       tagPopoverArticleId
   );
+
+  const handleMarkScrollRead = useCallback(
+    (articleIds: string[]) => {
+      if (articleIds.length === 0) return;
+      const idSet = new Set(articleIds);
+      const targets = articlesRef.current.filter((a) => idSet.has(a.id) && !a.isRead);
+      if (targets.length === 0) return;
+
+      const targetIds = new Set(targets.map((a) => a.id));
+      setArticles((prev) =>
+        prev.map((a) => (targetIds.has(a.id) ? { ...a, isRead: true } : a))
+      );
+      setSidebar((prev) => {
+        const feedDelta = new Map<string, number>();
+        const folderDelta = new Map<string, number>();
+        for (const t of targets) {
+          feedDelta.set(t.feedId, (feedDelta.get(t.feedId) ?? 0) + 1);
+          if (t.folderId) folderDelta.set(t.folderId, (folderDelta.get(t.folderId) ?? 0) + 1);
+        }
+        return {
+          ...prev,
+          counts: {
+            ...prev.counts,
+            allUnread: Math.max(0, prev.counts.allUnread - targets.length),
+          },
+          subscriptions: prev.subscriptions.map((s) =>
+            feedDelta.has(s.feedId)
+              ? { ...s, unreadCount: Math.max(0, s.unreadCount - (feedDelta.get(s.feedId) ?? 0)) }
+              : s
+          ),
+          folders: prev.folders.map((f) =>
+            folderDelta.has(f.id)
+              ? { ...f, unreadCount: Math.max(0, f.unreadCount - (folderDelta.get(f.id) ?? 0)) }
+              : f
+          ),
+        };
+      });
+      void api.markBatchRead(Array.from(targetIds), true).catch(() => {
+        void refreshSidebar();
+      });
+    },
+    [refreshSidebar]
+  );
+
+  useMarkReadOnScroll({
+    enabled:
+      Boolean(user) &&
+      !showPricing &&
+      !showAdmin &&
+      preferences.markReadOnScroll &&
+      activeStream.type !== 'dashboard' &&
+      activeStream.type !== 'starred' &&
+      activeStream.type !== 'read_later' &&
+      effectiveViewMode !== 'column',
+    containerRef: mainScrollRef,
+    articles,
+    onMarkBatchRead: handleMarkScrollRead,
+  });
 
   // Full keyboard shortcut wiring
   useKeyboardShortcuts({

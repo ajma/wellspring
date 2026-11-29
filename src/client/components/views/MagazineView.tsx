@@ -37,6 +37,7 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
           return (
             <article
               key={article.id}
+              data-article-id={article.id}
               ref={(el) => {
                 if (el) rowRefs.current.set(article.id, el);
                 else rowRefs.current.delete(article.id);

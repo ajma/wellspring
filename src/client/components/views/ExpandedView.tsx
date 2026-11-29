@@ -47,6 +47,7 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
         return (
           <article
             key={article.id}
+            data-article-id={article.id}
             ref={(el) => {
               if (el) itemRefs.current.set(article.id, el);
               else itemRefs.current.delete(article.id);

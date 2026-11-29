@@ -37,6 +37,7 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
           return (
             <article
               key={article.id}
+              data-article-id={article.id}
               ref={(el) => {
                 if (el) cardRefs.current.set(article.id, el);
                 else cardRefs.current.delete(article.id);

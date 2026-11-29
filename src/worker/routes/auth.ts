@@ -207,6 +207,8 @@ authRoutes.patch('/preferences', requireAuth, async (c) => {
   merged.sidebarFilterMode = merged.sidebarFilterMode === 'unread' ? 'unread' : 'all';
   merged.fontSize = Math.max(13, Math.min(22, Number(merged.fontSize) || 16));
   merged.columnListWidth = Math.max(260, Math.min(760, Math.round(Number(merged.columnListWidth) || 400)));
+  merged.markReadOnOpen = Boolean(merged.markReadOnOpen);
+  merged.markReadOnScroll = Boolean(merged.markReadOnScroll);
 
   await c.env.DB.prepare('UPDATE users SET preferences_json = ? WHERE id = ?')
     .bind(JSON.stringify(merged), user.id)
