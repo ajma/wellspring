@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,7 +14,7 @@ interface PricingPageProps {
   user: User | null;
   onBackToReader: () => void;
   onGoToAuth: (mode: 'login' | 'register') => void;
-  onSelectPlan?: (plan: 'free' | 'plus' | 'pro', billing: 'annual' | 'monthly') => void;
+  onSelectPlan?: (plan: 'free' | 'plus' | 'pro') => void;
 }
 
 type CellValue = boolean | string | { text: string; soon?: boolean };
@@ -214,8 +214,8 @@ const FAQS = [
     a: 'Your subscriptions, folders, and starred articles remain intact. You keep full access until the end of your billing cycle, and can trim feeds or upgrade again anytime.',
   },
   {
-    q: 'Can I switch between monthly and annual billing?',
-    a: 'Yes. You can switch billing cadence or move between Plus and Pro at any time, with unused time automatically prorated.',
+    q: 'Can I upgrade or switch plans anytime?',
+    a: 'Yes. You can move between Plus and Pro at any time, with unused time from your current annual term automatically prorated.',
   },
 ];
 
@@ -284,11 +284,9 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   onGoToAuth,
   onSelectPlan,
 }) => {
-  const [billing, setBilling] = useState<'annual' | 'monthly'>('annual');
-
   const handlePlanClick = (plan: 'free' | 'plus' | 'pro') => {
     if (onSelectPlan) {
-      onSelectPlan(plan, billing);
+      onSelectPlan(plan);
       return;
     }
     if (user) {
@@ -374,43 +372,6 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             Every plan includes all five layouts, keyboard navigation, and zero ads. Upgrade when
             you want more feeds, full-archive search, and automation.
           </p>
-
-          {/* Annual / Monthly toggle */}
-          <div className="mt-7 inline-flex items-center gap-1 p-1 rounded-lg border" style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}>
-            <button
-              type="button"
-              onClick={() => setBilling('annual')}
-              className="px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer inline-flex items-center gap-2"
-              style={{
-                backgroundColor: billing === 'annual' ? 'var(--bg-canvas)' : 'transparent',
-                color: billing === 'annual' ? 'var(--text-primary)' : 'var(--text-muted)',
-                boxShadow: billing === 'annual' ? '0 1px 2px rgba(15,23,42,0.06)' : 'none',
-              }}
-            >
-              <span>Annual</span>
-              <span
-                className="px-1.5 py-0.5 rounded text-[11px] font-semibold"
-                style={{
-                  backgroundColor: 'var(--accent-subtle)',
-                  color: 'var(--accent)',
-                }}
-              >
-                Save ~20%
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setBilling('monthly')}
-              className="px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer"
-              style={{
-                backgroundColor: billing === 'monthly' ? 'var(--bg-canvas)' : 'transparent',
-                color: billing === 'monthly' ? 'var(--text-primary)' : 'var(--text-muted)',
-                boxShadow: billing === 'monthly' ? '0 1px 2px rgba(15,23,42,0.06)' : 'none',
-              }}
-            >
-              Monthly
-            </button>
-          </div>
         </section>
 
         {/* Tier cards */}
@@ -507,15 +468,13 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               </p>
 
               <div className="mt-5 flex items-baseline gap-1">
-                <span className="text-3xl font-semibold tracking-tight tabular-nums">
-                  {billing === 'annual' ? '$48' : '$5'}
-                </span>
+                <span className="text-3xl font-semibold tracking-tight tabular-nums">$48</span>
                 <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {billing === 'annual' ? '/ year' : '/ month'}
+                  / year
                 </span>
               </div>
               <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {billing === 'annual' ? 'Works out to $4/mo · save $12/yr' : 'Billed monthly · cancel anytime'}
+                Works out to $4/month
               </div>
 
               <ul className="mt-6 space-y-2.5 text-xs sm:text-[13px]" style={{ color: 'var(--text-secondary)' }}>
@@ -569,15 +528,13 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               </p>
 
               <div className="mt-5 flex items-baseline gap-1">
-                <span className="text-3xl font-semibold tracking-tight tabular-nums">
-                  {billing === 'annual' ? '$89' : '$9'}
-                </span>
+                <span className="text-3xl font-semibold tracking-tight tabular-nums">$89</span>
                 <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {billing === 'annual' ? '/ year' : '/ month'}
+                  / year
                 </span>
               </div>
               <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {billing === 'annual' ? 'Works out to $7.42/mo · save $19/yr' : 'Billed monthly · cancel anytime'}
+                Works out to $7.42/month
               </div>
 
               <ul className="mt-6 space-y-2.5 text-xs sm:text-[13px]" style={{ color: 'var(--text-secondary)' }}>
@@ -646,13 +603,13 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                         Plus
                       </div>
                       <div className="text-xs font-normal mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        {billing === 'annual' ? '$48 / yr' : '$5 / mo'}
+                        $48 / yr
                       </div>
                     </th>
                     <th className="py-3.5 px-3 text-center w-[18.6%]">
                       <div className="text-sm font-semibold">Pro</div>
                       <div className="text-xs font-normal mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        {billing === 'annual' ? '$89 / yr' : '$9 / mo'}
+                        $89 / yr
                       </div>
                     </th>
                   </tr>

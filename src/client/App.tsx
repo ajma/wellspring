@@ -1242,7 +1242,7 @@ export const App: React.FC = () => {
           user={user}
           onBackToReader={closePricingToReader}
           onGoToAuth={closePricingToAuth}
-          onSelectPlan={(plan, billing) => {
+          onSelectPlan={(plan) => {
             if (!user) {
               closePricingToAuth('register');
               return;
@@ -1256,8 +1256,7 @@ export const App: React.FC = () => {
               return;
             }
             const label = plan === 'plus' ? 'Plus' : plan === 'pro' ? 'Pro' : 'Free';
-            const cadence = billing === 'annual' ? 'annual' : 'monthly';
-            pushToast(`${label} (${cadence}) checkout coming soon`);
+            pushToast(`${label} annual checkout coming soon`);
           }}
         />
         <ToastStack toasts={toasts} activeChord={null} />
