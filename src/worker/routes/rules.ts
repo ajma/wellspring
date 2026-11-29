@@ -1,0 +1,301 @@
+import { Hono } from 'hono';
+import type { AppContext } from '../env';
+import { generateId, requireAuth } from '../auth';
+import { applyRulesForUserArticles, mapDbRule, type RuleEvalArticle } from '../rules';
+import type { RuleActions, RuleCondition, ViewMode } from '../../shared/types';
+import { getSidebarSnapshot } from './feeds';
+
+export const rulesAndTagsRoutes = new Hono<AppContext>();
+
+rulesAndTagsRoutes.use('*', requireAuth);
+
+// Tags CRUD
+rulesAndTagsRoutes.get('/tags', async (c) => {
+  const user = c.get('user');
+  const { results } = await c.env.DB.prepare(
+    `SELECT t.id, t.name, t.color, t.view_mode,
+       (SELECT COUNT(*) FROM article_tags at WHERE at.tag_id = t.id AND at.user_id = t.user_id) AS article_count
+     FROM tags t WHERE t.user_id = ? ORDER BY t.name ASC`
+  )
+    .bind(user.id)
+    .all<{ id: string; name: string; color: string; view_mode: string | null; article_count: number }>();
+
+  return c.json({
+    tags: (results ?? []).map((t) => ({
+      id: t.id,
+      name: t.name,
+      color: t.color,
+      viewMode: (t.view_mode as ViewMode | null) || null,
+      articleCount: Number(t.article_count || 0),
+    })),
+  });
+});
+
+rulesAndTagsRoutes.post('/tags', async (c) => {
+  const user = c.get('user');
+  const body = await c.req.json<{ name?: string; color?: string }>().catch(() => ({} as { name?: string; color?: string }));
+  const name = (body.name || '').trim();
+  const color = (body.color || '#1A56DB').trim();
+  if (!name) return c.json({ error: 'Tag name is required.' }, 400);
+
+  const existing = await c.env.DB.prepare('SELECT id, name, color FROM tags WHERE user_id = ? AND name = ?')
+    .bind(user.id, name)
+    .first<{ id: string; name: string; color: string }>();
+
+  if (existing) {
+    const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+    return c.json({ tag: { ...existing, viewMode: null, articleCount: 0 }, sidebar });
+  }
+
+  const id = generateId();
+  await c.env.DB.prepare('INSERT INTO tags (id, user_id, name, color, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, user.id, name, color, Date.now())
+    .run();
+
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  return c.json({ tag: { id, name, color, viewMode: null, articleCount: 0 }, sidebar }, 201);
+});
+
+rulesAndTagsRoutes.patch('/tags/:id', async (c) => {
+  const user = c.get('user');
+  const tagId = c.req.param('id');
+  const body = await c.req
+    .json<{ name?: string; color?: string; viewMode?: ViewMode | null }>()
+    .catch(() => ({} as { name?: string; color?: string; viewMode?: ViewMode | null }));
+
+  const sets: string[] = [];
+  const binds: unknown[] = [];
+  if (typeof body.name === 'string' && body.name.trim()) {
+    sets.push('name = ?');
+    binds.push(body.name.trim());
+  }
+  if (typeof body.color === 'string' && body.color.trim()) {
+    sets.push('color = ?');
+    binds.push(body.color.trim());
+  }
+  if ('viewMode' in body) {
+    sets.push('view_mode = ?');
+    binds.push(body.viewMode || null);
+  }
+  if (sets.length > 0) {
+    binds.push(tagId, user.id);
+    await c.env.DB.prepare(`UPDATE tags SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`)
+      .bind(...binds)
+      .run();
+  }
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  return c.json({ sidebar });
+});
+
+rulesAndTagsRoutes.delete('/tags/:id', async (c) => {
+  const user = c.get('user');
+  const tagId = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM tags WHERE id = ? AND user_id = ?').bind(tagId, user.id).run();
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  return c.json({ sidebar });
+});
+
+// Rules CRUD
+rulesAndTagsRoutes.get('/rules', async (c) => {
+  const user = c.get('user');
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, name, enabled, scope_type, scope_id, match_mode, conditions_json, actions_json, matches_count, created_at
+     FROM rules WHERE user_id = ? ORDER BY created_at DESC`
+  )
+    .bind(user.id)
+    .all<{
+      id: string;
+      name: string;
+      enabled: number;
+      scope_type: string;
+      scope_id: string | null;
+      match_mode: string;
+      conditions_json: string;
+      actions_json: string;
+      matches_count: number;
+      created_at: number;
+    }>();
+
+  return c.json({ rules: (results ?? []).map(mapDbRule) });
+});
+
+rulesAndTagsRoutes.post('/rules', async (c) => {
+  const user = c.get('user');
+  const body = await c.req
+    .json<{
+      name?: string;
+      enabled?: boolean;
+      scopeType?: 'all' | 'folder' | 'feed';
+      scopeId?: string | null;
+      matchMode?: 'all' | 'any';
+      conditions?: RuleCondition[];
+      actions?: RuleActions;
+    }>()
+    .catch(() => ({} as Record<string, never>));
+
+  const name = (body.name || '').trim();
+  const conditions = (body.conditions || []).filter((cond) => cond.value && cond.value.trim());
+  if (!name) return c.json({ error: 'Rule name is required.' }, 400);
+  if (conditions.length === 0) return c.json({ error: 'At least one condition is required.' }, 400);
+
+  const id = generateId();
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `INSERT INTO rules (id, user_id, name, enabled, scope_type, scope_id, match_mode, conditions_json, actions_json, matches_count, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+  )
+    .bind(
+      id,
+      user.id,
+      name,
+      body.enabled === false ? 0 : 1,
+      body.scopeType || 'all',
+      body.scopeId || null,
+      body.matchMode || 'all',
+      JSON.stringify(conditions),
+      JSON.stringify(body.actions || {}),
+      now
+    )
+    .run();
+
+  const row = await c.env.DB.prepare(
+    `SELECT id, name, enabled, scope_type, scope_id, match_mode, conditions_json, actions_json, matches_count, created_at
+     FROM rules WHERE id = ?`
+  )
+    .bind(id)
+    .first<{
+      id: string;
+      name: string;
+      enabled: number;
+      scope_type: string;
+      scope_id: string | null;
+      match_mode: string;
+      conditions_json: string;
+      actions_json: string;
+      matches_count: number;
+      created_at: number;
+    }>();
+
+  return c.json({ rule: row ? mapDbRule(row) : null }, 201);
+});
+
+rulesAndTagsRoutes.patch('/rules/:id', async (c) => {
+  const user = c.get('user');
+  const ruleId = c.req.param('id');
+  const body = await c.req
+    .json<{
+      name?: string;
+      enabled?: boolean;
+      scopeType?: 'all' | 'folder' | 'feed';
+      scopeId?: string | null;
+      matchMode?: 'all' | 'any';
+      conditions?: RuleCondition[];
+      actions?: RuleActions;
+    }>()
+    .catch(() => ({} as Record<string, never>));
+
+  const sets: string[] = [];
+  const binds: unknown[] = [];
+
+  if (typeof body.name === 'string' && body.name.trim()) {
+    sets.push('name = ?');
+    binds.push(body.name.trim());
+  }
+  if (typeof body.enabled === 'boolean') {
+    sets.push('enabled = ?');
+    binds.push(body.enabled ? 1 : 0);
+  }
+  if (body.scopeType) {
+    sets.push('scope_type = ?');
+    binds.push(body.scopeType);
+  }
+  if ('scopeId' in body) {
+    sets.push('scope_id = ?');
+    binds.push(body.scopeId || null);
+  }
+  if (body.matchMode) {
+    sets.push('match_mode = ?');
+    binds.push(body.matchMode);
+  }
+  if (body.conditions) {
+    sets.push('conditions_json = ?');
+    binds.push(JSON.stringify(body.conditions));
+  }
+  if (body.actions) {
+    sets.push('actions_json = ?');
+    binds.push(JSON.stringify(body.actions));
+  }
+
+  if (sets.length > 0) {
+    binds.push(ruleId, user.id);
+    await c.env.DB.prepare(`UPDATE rules SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`)
+      .bind(...binds)
+      .run();
+  }
+
+  const row = await c.env.DB.prepare(
+    `SELECT id, name, enabled, scope_type, scope_id, match_mode, conditions_json, actions_json, matches_count, created_at
+     FROM rules WHERE id = ? AND user_id = ?`
+  )
+    .bind(ruleId, user.id)
+    .first<{
+      id: string;
+      name: string;
+      enabled: number;
+      scope_type: string;
+      scope_id: string | null;
+      match_mode: string;
+      conditions_json: string;
+      actions_json: string;
+      matches_count: number;
+      created_at: number;
+    }>();
+
+  return c.json({ rule: row ? mapDbRule(row) : null });
+});
+
+rulesAndTagsRoutes.delete('/rules/:id', async (c) => {
+  const user = c.get('user');
+  const ruleId = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM rules WHERE id = ? AND user_id = ?').bind(ruleId, user.id).run();
+  return c.json({ ok: true });
+});
+
+rulesAndTagsRoutes.post('/rules/run', async (c) => {
+  const user = c.get('user');
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.id, a.feed_id, s.folder_id, a.title, a.content_html, a.summary, a.author, a.url
+     FROM articles a
+     JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+     LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+     WHERE COALESCE(ua.is_read, 0) = 0 AND COALESCE(ua.is_muted, 0) = 0
+     ORDER BY a.published_at DESC
+     LIMIT 400`
+  )
+    .bind(user.id, user.id)
+    .all<{
+      id: string;
+      feed_id: string;
+      folder_id: string | null;
+      title: string;
+      content_html: string | null;
+      summary: string | null;
+      author: string | null;
+      url: string;
+    }>();
+
+  const evalArticles: RuleEvalArticle[] = (results ?? []).map((r) => ({
+    id: r.id,
+    feedId: r.feed_id,
+    folderId: r.folder_id,
+    title: r.title,
+    contentHtml: r.content_html || '',
+    summary: r.summary || '',
+    author: r.author,
+    url: r.url,
+  }));
+
+  const matched = await applyRulesForUserArticles(c.env.DB, user.id, evalArticles);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  return c.json({ evaluated: evalArticles.length, matched, sidebar });
+});

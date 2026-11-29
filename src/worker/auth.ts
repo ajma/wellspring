@@ -1,0 +1,166 @@
+import type { Context, Next } from 'hono';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import type { AppContext } from './env';
+import { DEFAULT_PREFERENCES, type User, type UserPreferences } from '../shared/types';
+
+const SESSION_COOKIE = 'wellspring_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const PBKDF2_ITERATIONS = 100_000;
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function fromHex(hex: string): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(new ArrayBuffer(hex.length / 2));
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+export function generateId(): string {
+  return crypto.randomUUID();
+}
+
+export function generateToken(byteLength = 32): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return toHex(bytes);
+}
+
+export async function sha256Hex(value: string): Promise<string> {
+  const data = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return toHex(new Uint8Array(digest));
+}
+
+export async function hashPassword(password: string, existingSaltHex?: string): Promise<{ hash: string; salt: string }> {
+  const saltBytes: Uint8Array<ArrayBuffer> = existingSaltHex
+    ? fromHex(existingSaltHex)
+    : crypto.getRandomValues(new Uint8Array(new ArrayBuffer(16)));
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return {
+    hash: toHex(new Uint8Array(derived)),
+    salt: toHex(saltBytes),
+  };
+}
+
+export async function verifyPassword(password: string, storedHash: string, storedSalt: string): Promise<boolean> {
+  const { hash } = await hashPassword(password, storedSalt);
+  if (hash.length !== storedHash.length) return false;
+  let diff = 0;
+  for (let i = 0; i < hash.length; i++) {
+    diff |= hash.charCodeAt(i) ^ storedHash.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function parsePreferences(raw: string | null | undefined): UserPreferences {
+  if (!raw) return { ...DEFAULT_PREFERENCES };
+  try {
+    const parsed = JSON.parse(raw) as Partial<UserPreferences>;
+    return { ...DEFAULT_PREFERENCES, ...parsed };
+  } catch {
+    return { ...DEFAULT_PREFERENCES };
+  }
+}
+
+export async function createSession(c: Context<AppContext>, userId: string): Promise<string> {
+  const rawToken = generateToken(32);
+  const tokenHash = await sha256Hex(rawToken);
+  const now = Date.now();
+  const expiresAt = now + SESSION_TTL_MS;
+
+  await c.env.DB.prepare(
+    'INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)'
+  )
+    .bind(tokenHash, userId, expiresAt, now)
+    .run();
+
+  const isSecure = new URL(c.req.url).protocol === 'https:';
+  setCookie(c, SESSION_COOKIE, rawToken, {
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: isSecure,
+    path: '/',
+    maxAge: Math.floor(SESSION_TTL_MS / 1000),
+  });
+
+  return tokenHash;
+}
+
+export async function destroySession(c: Context<AppContext>): Promise<void> {
+  const rawToken = getCookie(c, SESSION_COOKIE);
+  if (rawToken) {
+    const tokenHash = await sha256Hex(rawToken);
+    await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(tokenHash).run();
+  }
+  deleteCookie(c, SESSION_COOKIE, { path: '/' });
+}
+
+export async function getSessionUser(c: Context<AppContext>): Promise<{ user: User; sessionId: string } | null> {
+  const rawToken = getCookie(c, SESSION_COOKIE);
+  if (!rawToken) return null;
+
+  const tokenHash = await sha256Hex(rawToken);
+  const now = Date.now();
+
+  const row = await c.env.DB.prepare(
+    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.preferences_json, u.created_at
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.id = ? AND s.expires_at > ?`
+  )
+    .bind(tokenHash, now)
+    .first<{
+      session_id: string;
+      expires_at: number;
+      id: string;
+      email: string;
+      username: string;
+      preferences_json: string;
+      created_at: number;
+    }>();
+
+  if (!row) return null;
+
+  return {
+    sessionId: row.session_id,
+    user: {
+      id: row.id,
+      email: row.email,
+      username: row.username,
+      preferences: parsePreferences(row.preferences_json),
+      createdAt: row.created_at,
+    },
+  };
+}
+
+export async function requireAuth(c: Context<AppContext>, next: Next): Promise<Response | void> {
+  const session = await getSessionUser(c);
+  if (!session) {
+    return c.json({ error: 'Authentication required' }, 401);
+  }
+  c.set('user', session.user);
+  c.set('sessionId', session.sessionId);
+  await next();
+}
