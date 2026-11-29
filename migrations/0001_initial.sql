@@ -1,4 +1,4 @@
--- Wellspring - Initial D1 Schema
+-- Wellspring - Consolidated Initial D1 Schema
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -6,11 +6,25 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
+  plan TEXT NOT NULL DEFAULT 'free',
+  plan_status TEXT NOT NULL DEFAULT 'active',
+  plan_expires_at INTEGER,
+  stripe_customer_id TEXT,
+  stripe_subscription_id TEXT,
   preferences_json TEXT NOT NULL DEFAULT '{}',
   created_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_plan ON users(plan);
+
+CREATE TABLE IF NOT EXISTS user_daily_usage (
+  user_id TEXT NOT NULL,
+  usage_date TEXT NOT NULL,
+  mobilizations_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, usage_date),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -61,6 +75,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   custom_title TEXT,
   view_mode TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
+  marked_all_read_at INTEGER,
   created_at INTEGER NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE,
@@ -90,6 +105,32 @@ CREATE TABLE IF NOT EXISTS articles (
 
 CREATE INDEX IF NOT EXISTS idx_articles_feed_published ON articles(feed_id, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at DESC);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+  title,
+  summary,
+  author,
+  content='articles',
+  content_rowid='rowid',
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS articles_fts_ai AFTER INSERT ON articles BEGIN
+  INSERT INTO articles_fts(rowid, title, summary, author)
+  VALUES (new.rowid, new.title, new.summary, new.author);
+END;
+
+CREATE TRIGGER IF NOT EXISTS articles_fts_ad AFTER DELETE ON articles BEGIN
+  INSERT INTO articles_fts(articles_fts, rowid, title, summary, author)
+  VALUES ('delete', old.rowid, old.title, old.summary, old.author);
+END;
+
+CREATE TRIGGER IF NOT EXISTS articles_fts_au AFTER UPDATE OF title, summary, author ON articles BEGIN
+  INSERT INTO articles_fts(articles_fts, rowid, title, summary, author)
+  VALUES ('delete', old.rowid, old.title, old.summary, old.author);
+  INSERT INTO articles_fts(rowid, title, summary, author)
+  VALUES (new.rowid, new.title, new.summary, new.author);
+END;
 
 CREATE TABLE IF NOT EXISTS user_articles (
   user_id TEXT NOT NULL,
