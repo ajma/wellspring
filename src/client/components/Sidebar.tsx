@@ -1037,11 +1037,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 e.preventDefault();
                 onOpenPricing();
               }}
-              className="px-1.5 py-0.5 rounded text-[11px] font-medium hover:bg-[var(--bg-hover)] transition-colors"
-              style={{ color: 'var(--text-secondary)' }}
+              className="px-1.5 py-0.5 rounded text-[11px] font-medium hover:bg-[var(--bg-hover)] transition-colors capitalize"
+              style={{
+                backgroundColor: user.plan === 'free' ? 'transparent' : 'var(--accent-subtle)',
+                color: user.plan === 'free' ? 'var(--text-secondary)' : 'var(--accent)',
+              }}
               title="View plans & pricing"
             >
-              Plans
+              {user.plan === 'free' ? 'Plans' : user.plan}
             </a>
             <button
               type="button"

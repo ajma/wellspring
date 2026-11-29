@@ -1,6 +1,7 @@
 import { generateId } from './auth';
 import { discoverFeedUrlsFromHtml, parseFeedContent, type ParsedFeed } from './rss';
 import { applyRulesForFeedSubscribers } from './rules';
+import { PLAN_LIMITS, getUtcDateKey } from '../shared/types';
 
 export interface FetchFeedResult {
   feedId: string;
@@ -233,26 +234,38 @@ export async function refreshFeedById(db: D1Database, feedId: string, force = fa
   }
 }
 
-const CRON_HEALTHY_STALE_MS = 10 * 60 * 1000; // 10 minutes
 const CRON_ERROR_BACKOFF_MS = 60 * 60 * 1000; // 60 minutes for failing feeds
 
 export async function refreshStaleFeedsForCron(db: D1Database, batchSize = 25): Promise<void> {
   const now = Date.now();
-  const healthyStaleBefore = now - CRON_HEALTHY_STALE_MS;
+  const proStaleBefore = now - PLAN_LIMITS.pro.cronPollIntervalMs;
+  const plusStaleBefore = now - PLAN_LIMITS.plus.cronPollIntervalMs;
+  const freeStaleBefore = now - PLAN_LIMITS.free.cronPollIntervalMs;
   const errorStaleBefore = now - CRON_ERROR_BACKOFF_MS;
 
   const { results: feeds } = await db
     .prepare(
-      `SELECT DISTINCT f.id
-       FROM feeds f
-       JOIN subscriptions s ON s.feed_id = f.id
+      `SELECT f.id
+       FROM (
+         SELECT
+           f.id,
+           f.last_fetched_at,
+           f.last_error,
+           MAX(CASE u.plan WHEN 'pro' THEN 3 WHEN 'plus' THEN 2 ELSE 1 END) AS tier_rank
+         FROM feeds f
+         JOIN subscriptions s ON s.feed_id = f.id
+         JOIN users u ON u.id = s.user_id
+         GROUP BY f.id
+       ) f
        WHERE f.last_fetched_at IS NULL
-          OR (f.last_error IS NULL AND f.last_fetched_at < ?)
           OR (f.last_error IS NOT NULL AND f.last_fetched_at < ?)
-       ORDER BY COALESCE(f.last_fetched_at, 0) ASC
+          OR (f.last_error IS NULL AND f.tier_rank = 3 AND f.last_fetched_at < ?)
+          OR (f.last_error IS NULL AND f.tier_rank = 2 AND f.last_fetched_at < ?)
+          OR (f.last_error IS NULL AND f.tier_rank = 1 AND f.last_fetched_at < ?)
+       ORDER BY f.tier_rank DESC, COALESCE(f.last_fetched_at, 0) ASC
        LIMIT ?`
     )
-    .bind(healthyStaleBefore, errorStaleBefore, batchSize)
+    .bind(errorStaleBefore, proStaleBefore, plusStaleBefore, freeStaleBefore, batchSize)
     .all<{ id: string }>();
 
   if (feeds && feeds.length > 0) {
@@ -261,6 +274,12 @@ export async function refreshStaleFeedsForCron(db: D1Database, batchSize = 25): 
 }
 
 export async function runCronMaintenance(db: D1Database): Promise<void> {
-  // Prune expired auth sessions
-  await db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(Date.now()).run();
+  const now = Date.now();
+  const usageRetentionDate = getUtcDateKey(now - 7 * 24 * 60 * 60 * 1000);
+  await db.batch([
+    // Prune expired auth sessions
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
+    // Prune stale daily mobilization usage counters older than 7 days
+    db.prepare('DELETE FROM user_daily_usage WHERE usage_date < ?').bind(usageRetentionDate),
+  ]);
 }

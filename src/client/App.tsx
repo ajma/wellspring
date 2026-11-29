@@ -5,6 +5,7 @@ import {
   canMarkArticleUnread,
   type Article,
   type FilterMode,
+  type PlanTier,
   type SidebarSnapshot,
   type StreamTarget,
   type User,
@@ -51,6 +52,7 @@ export const App: React.FC = () => {
 
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [devPlanSwitchEnabled, setDevPlanSwitchEnabled] = useState(false);
   const [showPricing, setShowPricing] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isPricingPath(window.location.pathname) : false
   );
@@ -149,6 +151,7 @@ export const App: React.FC = () => {
     void api
       .me()
       .then((res) => {
+        setDevPlanSwitchEnabled(Boolean(res.devPlanSwitchEnabled));
         if (res.user) {
           const initial = initialRouteRef.current;
           setUser(res.user);
@@ -1218,6 +1221,20 @@ export const App: React.FC = () => {
     onOpenShortcutsHelp: () => setShowShortcuts(true),
   });
 
+  const handleSwitchDevPlan = useCallback(
+    async (nextPlan: PlanTier) => {
+      try {
+        const res = await api.setDevPlan(nextPlan);
+        setUser(res.user);
+        pushToast(`Switched to ${res.limits.name} plan (local dev)`);
+        await Promise.all([refreshSidebar(), loadArticles(null, false)]);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Failed to switch plan');
+      }
+    },
+    [pushToast, refreshSidebar, loadArticles]
+  );
+
   if (showPricing) {
     return (
       <>
@@ -1230,11 +1247,15 @@ export const App: React.FC = () => {
               closePricingToAuth('register');
               return;
             }
-            if (plan === 'free') {
+            if (plan === user.plan) {
               closePricingToReader();
               return;
             }
-            const label = plan === 'plus' ? 'Plus' : 'Pro';
+            if (devPlanSwitchEnabled) {
+              void handleSwitchDevPlan(plan);
+              return;
+            }
+            const label = plan === 'plus' ? 'Plus' : plan === 'pro' ? 'Pro' : 'Free';
             const cadence = billing === 'annual' ? 'annual' : 'monthly';
             pushToast(`${label} (${cadence}) checkout coming soon`);
           }}
@@ -1319,9 +1340,13 @@ export const App: React.FC = () => {
       void api.updateFolder(folderId, { collapsed }).then((res) => setSidebar(res.sidebar));
     },
     onCreateFolder: async (name: string) => {
-      const res = await api.createFolder(name);
-      setSidebar(res.sidebar);
-      pushToast(`Created folder "${name}"`);
+      try {
+        const res = await api.createFolder(name);
+        setSidebar(res.sidebar);
+        pushToast(`Created folder "${name}"`);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Failed to create folder');
+      }
     },
     onDeleteFolder: async (folderId: string) => {
       const res = await api.deleteFolder(folderId);
@@ -1625,14 +1650,18 @@ export const App: React.FC = () => {
             void refreshSidebar();
           }}
           onCreateAndApplyTag={async (articleId, name, color) => {
-            const created = await api.createTag(name, color);
-            setSidebar(created.sidebar);
-            const res = await api.toggleArticleTag(articleId, created.tag.id, 'add');
-            setArticles((prev) =>
-              prev.map((a) => (a.id === articleId ? { ...a, tags: res.tags } : a))
-            );
-            void refreshSidebar();
-            pushToast(`Tagged "${name}"`);
+            try {
+              const created = await api.createTag(name, color);
+              setSidebar(created.sidebar);
+              const res = await api.toggleArticleTag(articleId, created.tag.id, 'add');
+              setArticles((prev) =>
+                prev.map((a) => (a.id === articleId ? { ...a, tags: res.tags } : a))
+              );
+              void refreshSidebar();
+              pushToast(`Tagged "${name}"`);
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : 'Failed to create tag');
+            }
           }}
           onClose={() => setTagPopoverArticleId(null)}
         />
@@ -1658,6 +1687,8 @@ export const App: React.FC = () => {
       {/* Add Feed / OPML / Starter Pack */}
       {showAddFeed && (
         <AddFeedModal
+          plan={user.plan}
+          currentFeedCount={sidebar.subscriptions.length}
           folders={sidebar.folders}
           onSubscribed={(newSidebar, msg) => {
             setSidebar(newSidebar);
@@ -1668,6 +1699,7 @@ export const App: React.FC = () => {
               void loadArticles(null, false);
             }
           }}
+          onOpenPricing={openPricingPage}
           onClose={() => setShowAddFeed(false)}
         />
       )}
@@ -1675,6 +1707,7 @@ export const App: React.FC = () => {
       {/* Rules & Mute Filters */}
       {showRules && (
         <RulesModal
+          plan={user.plan}
           folders={sidebar.folders}
           subscriptions={sidebar.subscriptions}
           tags={sidebar.tags}
@@ -1683,6 +1716,7 @@ export const App: React.FC = () => {
             pushToast(msg);
             void loadArticles(null, false);
           }}
+          onOpenPricing={openPricingPage}
           onClose={() => setShowRules(false)}
         />
       )}
@@ -1690,8 +1724,12 @@ export const App: React.FC = () => {
       {/* Preferences */}
       {showPreferences && (
         <PreferencesModal
+          user={user}
           preferences={preferences}
+          devPlanSwitchEnabled={devPlanSwitchEnabled}
           onUpdate={updatePrefs}
+          onSwitchDevPlan={handleSwitchDevPlan}
+          onOpenPricing={openPricingPage}
           onClose={() => setShowPreferences(false)}
         />
       )}

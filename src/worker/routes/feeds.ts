@@ -3,15 +3,89 @@ import type { AppContext } from '../env';
 import { generateId, requireAuth } from '../auth';
 import { refreshFeedById, resolveAndFetchFeed, runWithConcurrency, upsertFeedAndArticles } from '../feeds-service';
 import { generateOpml, parseOpml } from '../opml';
-import { STARTER_FEEDS, type Folder, type SidebarSnapshot, type Subscription, type Tag, type ViewMode } from '../../shared/types';
+import {
+  STARTER_FEEDS,
+  getArchiveCutoffMs,
+  getPlanLimits,
+  type Folder,
+  type PlanTier,
+  type SidebarSnapshot,
+  type Subscription,
+  type Tag,
+  type User,
+  type ViewMode,
+} from '../../shared/types';
+import {
+  checkFeedLimit,
+  checkFolderLimit,
+  planLimitResponse,
+  type PlanLimitViolation,
+} from '../plan-guard';
 import { EFFECTIVE_IS_READ_SQL } from './articles';
 
 export const feedRoutes = new Hono<AppContext>();
 
 feedRoutes.use('*', requireAuth);
 
-export async function getSidebarSnapshot(db: D1Database, userId: string): Promise<SidebarSnapshot> {
-  const todayStart = Date.now() - 24 * 60 * 60 * 1000;
+export async function getSidebarSnapshot(
+  db: D1Database,
+  userId: string,
+  plan: PlanTier = 'free'
+): Promise<SidebarSnapshot> {
+  const now = Date.now();
+  const todayStart = now - 24 * 60 * 60 * 1000;
+  const limits = getPlanLimits(plan);
+  const archiveCutoff = getArchiveCutoffMs(plan, now);
+
+  const unreadWhere = archiveCutoff !== null ? 'AND a.published_at >= ?' : '';
+  const unreadBinds: unknown[] = archiveCutoff !== null ? [userId, archiveCutoff] : [userId];
+
+  const tagsQuery = limits.retainSavedAfterUnsubscribe
+    ? db
+        .prepare(
+          `SELECT t.id, t.name, t.color, t.view_mode, COUNT(at.article_id) AS article_count
+           FROM tags t
+           LEFT JOIN article_tags at ON at.tag_id = t.id AND at.user_id = t.user_id
+           WHERE t.user_id = ?
+           GROUP BY t.id
+           ORDER BY t.name ASC`
+        )
+        .bind(userId)
+    : db
+        .prepare(
+          `SELECT t.id, t.name, t.color, t.view_mode, COUNT(s.id) AS article_count
+           FROM tags t
+           LEFT JOIN article_tags at ON at.tag_id = t.id AND at.user_id = t.user_id
+           LEFT JOIN articles a ON a.id = at.article_id
+           LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = t.user_id
+           WHERE t.user_id = ?
+           GROUP BY t.id
+           ORDER BY t.name ASC`
+        )
+        .bind(userId);
+
+  const savedCountsQuery = limits.retainSavedAfterUnsubscribe
+    ? db
+        .prepare(
+          `SELECT
+             COALESCE(SUM(CASE WHEN ua.is_starred = 1 THEN 1 ELSE 0 END), 0) AS starred_count,
+             COALESCE(SUM(CASE WHEN ua.is_read_later = 1 THEN 1 ELSE 0 END), 0) AS read_later_count
+           FROM user_articles ua
+           JOIN articles a ON a.id = ua.article_id
+           WHERE ua.user_id = ? AND (ua.is_starred = 1 OR ua.is_read_later = 1)`
+        )
+        .bind(userId)
+    : db
+        .prepare(
+          `SELECT
+             COALESCE(SUM(CASE WHEN ua.is_starred = 1 THEN 1 ELSE 0 END), 0) AS starred_count,
+             COALESCE(SUM(CASE WHEN ua.is_read_later = 1 THEN 1 ELSE 0 END), 0) AS read_later_count
+           FROM user_articles ua
+           JOIN articles a ON a.id = ua.article_id
+           JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ua.user_id
+           WHERE ua.user_id = ? AND (ua.is_starred = 1 OR ua.is_read_later = 1)`
+        )
+        .bind(userId);
 
   const [foldersRes, subsRes, unreadByFeedRes, tagsRes, savedCountsRes, todayCountRes] = await Promise.all([
     db
@@ -65,39 +139,19 @@ export async function getSidebarSnapshot(db: D1Database, userId: string): Promis
          WHERE s.user_id = ?
            AND ${EFFECTIVE_IS_READ_SQL} = 0
            AND COALESCE(ua.is_muted, 0) = 0
+           ${unreadWhere}
          GROUP BY a.feed_id`
       )
-      .bind(userId)
+      .bind(...unreadBinds)
       .all<{ feed_id: string; unread_count: number }>(),
-    db
-      .prepare(
-        `SELECT t.id, t.name, t.color, t.view_mode, COUNT(at.article_id) AS article_count
-         FROM tags t
-         LEFT JOIN article_tags at ON at.tag_id = t.id AND at.user_id = t.user_id
-         WHERE t.user_id = ?
-         GROUP BY t.id
-         ORDER BY t.name ASC`
-      )
-      .bind(userId)
-      .all<{
-        id: string;
-        name: string;
-        color: string;
-        view_mode: string | null;
-        article_count: number;
-      }>(),
-    db
-      .prepare(
-        `SELECT
-           COALESCE(SUM(CASE WHEN ua.is_starred = 1 THEN 1 ELSE 0 END), 0) AS starred_count,
-           COALESCE(SUM(CASE WHEN ua.is_read_later = 1 THEN 1 ELSE 0 END), 0) AS read_later_count
-         FROM user_articles ua
-         JOIN articles a ON a.id = ua.article_id
-         JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ua.user_id
-         WHERE ua.user_id = ? AND (ua.is_starred = 1 OR ua.is_read_later = 1)`
-      )
-      .bind(userId)
-      .first<{ starred_count: number; read_later_count: number }>(),
+    tagsQuery.all<{
+      id: string;
+      name: string;
+      color: string;
+      view_mode: string | null;
+      article_count: number;
+    }>(),
+    savedCountsQuery.first<{ starred_count: number; read_later_count: number }>(),
     db
       .prepare(
         `SELECT COUNT(*) AS today_count
@@ -176,29 +230,42 @@ export async function getSidebarSnapshot(db: D1Database, userId: string): Promis
 
 feedRoutes.get('/sidebar', async (c) => {
   const user = c.get('user');
-  const snapshot = await getSidebarSnapshot(c.env.DB, user.id);
+  const snapshot = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json(snapshot);
 });
 
-async function ensureFolder(db: D1Database, userId: string, folderName: string): Promise<string> {
+class PlanLimitError extends Error {
+  violation: PlanLimitViolation;
+  constructor(violation: PlanLimitViolation) {
+    super(violation.message);
+    this.violation = violation;
+  }
+}
+
+async function ensureFolder(db: D1Database, user: User, folderName: string): Promise<string> {
   const trimmed = folderName.trim();
   const existing = await db
     .prepare('SELECT id FROM folders WHERE user_id = ? AND name = ?')
-    .bind(userId, trimmed)
+    .bind(user.id, trimmed)
     .first<{ id: string }>();
   if (existing) return existing.id;
+
+  const violation = await checkFolderLimit(db, user);
+  if (violation) {
+    throw new PlanLimitError(violation);
+  }
 
   const id = generateId();
   await db
     .prepare('INSERT INTO folders (id, user_id, name, sort_order, collapsed, created_at) VALUES (?, ?, ?, 0, 0, ?)')
-    .bind(id, userId, trimmed, Date.now())
+    .bind(id, user.id, trimmed, Date.now())
     .run();
   return id;
 }
 
 async function subscribeUserToFeedUrl(
   db: D1Database,
-  userId: string,
+  user: User,
   inputUrl: string,
   folderId: string | null,
   customTitle?: string | null
@@ -210,6 +277,22 @@ async function subscribeUserToFeedUrl(
     .prepare('SELECT id, title FROM feeds WHERE url = ?')
     .bind(finalUrl)
     .first<{ id: string; title: string }>();
+
+  let existingSub: { id: string } | null = null;
+  if (feed) {
+    existingSub = await db
+      .prepare('SELECT id FROM subscriptions WHERE user_id = ? AND feed_id = ?')
+      .bind(user.id, feed.id)
+      .first<{ id: string }>();
+  }
+
+  // Enforce plan feed cap before creating a brand-new subscription
+  if (!existingSub) {
+    const feedViolation = await checkFeedLimit(db, user, 1);
+    if (feedViolation) {
+      throw new PlanLimitError(feedViolation);
+    }
+  }
 
   let feedId: string;
   if (!feed) {
@@ -236,12 +319,6 @@ async function subscribeUserToFeedUrl(
     feedId = feed.id;
   }
 
-  // Upsert subscription before ingesting articles so rules execute for the subscriber
-  const existingSub = await db
-    .prepare('SELECT id FROM subscriptions WHERE user_id = ? AND feed_id = ?')
-    .bind(userId, feedId)
-    .first<{ id: string }>();
-
   let subscriptionId: string;
   if (existingSub) {
     subscriptionId = existingSub.id;
@@ -256,7 +333,7 @@ async function subscribeUserToFeedUrl(
         `INSERT INTO subscriptions (id, user_id, feed_id, folder_id, custom_title, sort_order, created_at)
          VALUES (?, ?, ?, ?, ?, 0, ?)`
       )
-      .bind(subscriptionId, userId, feedId, folderId, customTitle ?? null, now)
+      .bind(subscriptionId, user.id, feedId, folderId, customTitle ?? null, now)
       .run();
   }
 
@@ -282,12 +359,15 @@ feedRoutes.post('/feeds/subscribe', async (c) => {
   try {
     let folderId = body.folderId || null;
     if (!folderId && body.newFolderName && body.newFolderName.trim()) {
-      folderId = await ensureFolder(c.env.DB, user.id, body.newFolderName.trim());
+      folderId = await ensureFolder(c.env.DB, user, body.newFolderName.trim());
     }
-    const result = await subscribeUserToFeedUrl(c.env.DB, user.id, body.url, folderId, body.customTitle);
-    const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+    const result = await subscribeUserToFeedUrl(c.env.DB, user, body.url, folderId, body.customTitle);
+    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
     return c.json({ ...result, sidebar }, 201);
   } catch (err) {
+    if (err instanceof PlanLimitError) {
+      return planLimitResponse(c, err.violation);
+    }
     return c.json({ error: err instanceof Error ? err.message : 'Failed to subscribe to feed.' }, 400);
   }
 });
@@ -300,12 +380,26 @@ feedRoutes.post('/feeds/starter-pack', async (c) => {
     : STARTER_FEEDS;
 
   const results: Array<{ title: string; ok: boolean; error?: string }> = [];
+  let planViolation: PlanLimitViolation | null = null;
   for (const item of chosen) {
     try {
-      const folderId = await ensureFolder(c.env.DB, user.id, item.folder);
-      await subscribeUserToFeedUrl(c.env.DB, user.id, item.url, folderId, item.title);
+      let folderId: string | null = null;
+      try {
+        folderId = await ensureFolder(c.env.DB, user, item.folder);
+      } catch (folderErr) {
+        if (folderErr instanceof PlanLimitError) {
+          // If folder cap reached, still allow subscribing ungrouped when feed slots remain
+          folderId = null;
+        } else {
+          throw folderErr;
+        }
+      }
+      await subscribeUserToFeedUrl(c.env.DB, user, item.url, folderId, item.title);
       results.push({ title: item.title, ok: true });
     } catch (err) {
+      if (err instanceof PlanLimitError) {
+        planViolation = err.violation;
+      }
       results.push({
         title: item.title,
         ok: false,
@@ -314,7 +408,12 @@ feedRoutes.post('/feeds/starter-pack', async (c) => {
     }
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const anySucceeded = results.some((r) => r.ok);
+  if (!anySucceeded && planViolation) {
+    return planLimitResponse(c, planViolation);
+  }
+
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ results, sidebar });
 });
 
@@ -327,7 +426,7 @@ feedRoutes.post('/feeds/:id/refresh', async (c) => {
   if (!sub) return c.json({ error: 'Subscription not found' }, 404);
 
   const result = await refreshFeedById(c.env.DB, feedId, true);
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ result, sidebar });
 });
 
@@ -393,7 +492,7 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
     .bind(user.id)
     .first<{ cnt: number }>();
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
 
   return c.json({
     refreshedCount: feedIds.length,
@@ -441,7 +540,7 @@ feedRoutes.patch('/subscriptions/:id', async (c) => {
       .run();
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ sidebar });
 });
 
@@ -463,7 +562,7 @@ feedRoutes.post('/subscriptions/reorder', async (c) => {
     }
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ sidebar });
 });
 
@@ -471,7 +570,7 @@ feedRoutes.delete('/subscriptions/:id', async (c) => {
   const user = c.get('user');
   const subId = c.req.param('id');
   await c.env.DB.prepare('DELETE FROM subscriptions WHERE id = ? AND user_id = ?').bind(subId, user.id).run();
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ sidebar });
 });
 
@@ -496,7 +595,7 @@ feedRoutes.post('/folders/reorder', async (c) => {
     }
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ sidebar });
 });
 
@@ -506,9 +605,16 @@ feedRoutes.post('/folders', async (c) => {
   const name = (body.name || '').trim();
   if (!name) return c.json({ error: 'Folder name is required' }, 400);
 
-  const id = await ensureFolder(c.env.DB, user.id, name);
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
-  return c.json({ id, sidebar }, 201);
+  try {
+    const id = await ensureFolder(c.env.DB, user, name);
+    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+    return c.json({ id, sidebar }, 201);
+  } catch (err) {
+    if (err instanceof PlanLimitError) {
+      return planLimitResponse(c, err.violation);
+    }
+    return c.json({ error: err instanceof Error ? err.message : 'Failed to create folder' }, 400);
+  }
 });
 
 feedRoutes.patch('/folders/:id', async (c) => {
@@ -540,7 +646,7 @@ feedRoutes.patch('/folders/:id', async (c) => {
       .run();
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ sidebar });
 });
 
@@ -551,14 +657,14 @@ feedRoutes.delete('/folders/:id', async (c) => {
     .bind(folderId, user.id)
     .run();
   await c.env.DB.prepare('DELETE FROM folders WHERE id = ? AND user_id = ?').bind(folderId, user.id).run();
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ sidebar });
 });
 
 // OPML Import & Export
 feedRoutes.get('/opml/export', async (c) => {
   const user = c.get('user');
-  const snapshot = await getSidebarSnapshot(c.env.DB, user.id);
+  const snapshot = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   const xml = generateOpml(
     snapshot.folders.map((f) => ({ id: f.id, name: f.name })),
     snapshot.subscriptions.map((s) => ({
@@ -594,16 +700,57 @@ feedRoutes.post('/opml/import', async (c) => {
     return c.json({ error: 'No feed entries found in OPML.' }, 400);
   }
 
-  const folderCache = new Map<string, string>();
+  const limits = getPlanLimits(user.plan);
+  const [existingSubsRes, existingFoldersRes] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT f.url
+       FROM subscriptions s
+       JOIN feeds f ON f.id = s.feed_id
+       WHERE s.user_id = ?`
+    )
+      .bind(user.id)
+      .all<{ url: string }>(),
+    c.env.DB.prepare('SELECT id, name FROM folders WHERE user_id = ?')
+      .bind(user.id)
+      .all<{ id: string; name: string }>(),
+  ]);
+
+  const subscribedUrls = new Set((existingSubsRes.results ?? []).map((r) => r.url));
+  let currentSubCount = subscribedUrls.size;
+  const folderCache = new Map<string, string>(
+    (existingFoldersRes.results ?? []).map((f) => [f.name, f.id])
+  );
+  let currentFolderCount = folderCache.size;
+
   let imported = 0;
+  let skippedByPlanLimit = 0;
   const now = Date.now();
   const createdFeedIds: string[] = [];
 
-  for (const entry of entries.slice(0, 1000)) {
+  for (const entry of entries.slice(0, limits.maxFeeds)) {
+    const alreadySubscribed = subscribedUrls.has(entry.xmlUrl);
+    if (!alreadySubscribed && currentSubCount >= limits.maxFeeds) {
+      skippedByPlanLimit++;
+      continue;
+    }
+
     let folderId: string | null = null;
     if (entry.folder) {
-      folderId = folderCache.get(entry.folder) ?? (await ensureFolder(c.env.DB, user.id, entry.folder));
-      folderCache.set(entry.folder, folderId);
+      const folderName = entry.folder.trim();
+      const existingFolderId = folderCache.get(folderName);
+      if (existingFolderId) {
+        folderId = existingFolderId;
+      } else if (limits.maxFolders === null || currentFolderCount < limits.maxFolders) {
+        const newFolderId = generateId();
+        await c.env.DB.prepare(
+          'INSERT INTO folders (id, user_id, name, sort_order, collapsed, created_at) VALUES (?, ?, ?, 0, 0, ?)'
+        )
+          .bind(newFolderId, user.id, folderName, now)
+          .run();
+        folderCache.set(folderName, newFolderId);
+        currentFolderCount++;
+        folderId = newFolderId;
+      }
     }
 
     let feed = await c.env.DB.prepare('SELECT id FROM feeds WHERE url = ?')
@@ -637,7 +784,21 @@ feedRoutes.post('/opml/import', async (c) => {
     )
       .bind(generateId(), user.id, feedId, folderId, entry.title, now)
       .run();
+
+    if (!alreadySubscribed) {
+      subscribedUrls.add(entry.xmlUrl);
+      currentSubCount++;
+    }
     imported++;
+  }
+
+  if (entries.length > limits.maxFeeds) {
+    skippedByPlanLimit += entries.length - limits.maxFeeds;
+  }
+
+  if (imported === 0 && skippedByPlanLimit > 0) {
+    const violation = await checkFeedLimit(c.env.DB, user, 1);
+    if (violation) return planLimitResponse(c, violation);
   }
 
   // Optionally fetch the first batch immediately; client will seamlessly drain remaining unfetched feeds
@@ -657,9 +818,10 @@ feedRoutes.post('/opml/import', async (c) => {
     .bind(user.id)
     .first<{ cnt: number }>();
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({
     imported,
+    skippedByPlanLimit,
     fetchedNow: fetchLimit,
     remainingUnfetched: Number(unfetchedRow?.cnt || 0),
     sidebar,

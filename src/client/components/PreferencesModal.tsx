@@ -1,19 +1,73 @@
-import React from 'react';
-import { Settings, Download, Sun, Moon, Monitor, X } from 'lucide-react';
-import type { FontFamily, ListDensity, ThemeMode, UserPreferences, ViewMode } from '../../shared/types';
+import React, { useEffect, useState } from 'react';
+import { Settings, Download, Sun, Moon, Monitor, X, Sparkles, ArrowUpRight } from 'lucide-react';
+import {
+  getPlanLimits,
+  type FontFamily,
+  type ListDensity,
+  type PlanTier,
+  type PlanUsage,
+  type ThemeMode,
+  type User,
+  type UserPreferences,
+  type ViewMode,
+} from '../../shared/types';
 import { VIEW_LABELS } from '../../shared/shortcuts';
+import { api } from '../api';
 
 interface PreferencesModalProps {
+  user: User;
   preferences: UserPreferences;
+  devPlanSwitchEnabled: boolean;
   onUpdate: (patch: Partial<UserPreferences>) => void;
+  onSwitchDevPlan: (plan: PlanTier) => Promise<void>;
+  onOpenPricing: () => void;
   onClose: () => void;
 }
 
 export const PreferencesModal: React.FC<PreferencesModalProps> = ({
+  user,
   preferences,
+  devPlanSwitchEnabled,
   onUpdate,
+  onSwitchDevPlan,
+  onOpenPricing,
   onClose,
 }) => {
+  const [usage, setUsage] = useState<PlanUsage | null>(null);
+  const [switchingPlan, setSwitchingPlan] = useState(false);
+  const limits = getPlanLimits(user.plan);
+
+  useEffect(() => {
+    void api
+      .getUsage()
+      .then((res) => setUsage(res.usage))
+      .catch(() => {});
+  }, [user.plan]);
+
+  const handleDevPlanChange = async (nextPlan: PlanTier) => {
+    if (nextPlan === user.plan || switchingPlan) return;
+    setSwitchingPlan(true);
+    try {
+      await onSwitchDevPlan(nextPlan);
+    } finally {
+      setSwitchingPlan(false);
+    }
+  };
+
+  const renderMeter = (label: string, used: number, max: number | null) => {
+    const over = max !== null && used >= max;
+    return (
+      <div className="flex items-center justify-between text-xs">
+        <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
+        <span
+          className="font-medium tabular-nums"
+          style={{ color: over ? 'var(--danger)' : 'var(--text-primary)' }}
+        >
+          {used.toLocaleString()} / {max === null ? 'Unlimited' : max.toLocaleString()}
+        </span>
+      </div>
+    );
+  };
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
@@ -46,6 +100,94 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
         </div>
 
         <div className="p-4 sm:p-5 space-y-5 text-sm overflow-y-auto">
+          {/* Plan & Usage summary */}
+          <div
+            className="p-3.5 rounded-lg border space-y-3"
+            style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                <div>
+                  <div className="text-xs font-semibold flex items-center gap-1.5">
+                    <span>{limits.name} Plan</span>
+                    <span
+                      className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                      style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
+                    >
+                      {limits.archiveWindowDays === null
+                        ? 'Permanent archive'
+                        : `${limits.archiveWindowDays}-day archive`}
+                    </span>
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {user.email}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenPricing();
+                }}
+                className="px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span>{user.plan === 'pro' ? 'View plans' : 'Upgrade'}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {usage && (
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 pt-2 border-t"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                {renderMeter('Feeds', usage.feeds, limits.maxFeeds)}
+                {renderMeter('Folders', usage.folders, limits.maxFolders)}
+                {renderMeter('Tags', usage.tags, limits.maxTags)}
+                {renderMeter('Rules', usage.rules, limits.maxRules)}
+                {renderMeter('Mobilizations today', usage.mobilizationsToday, limits.maxMobilizationsPerDay)}
+              </div>
+            )}
+
+            {devPlanSwitchEnabled && (
+              <div
+                className="pt-2.5 border-t flex items-center justify-between gap-3"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                  Test tier (local dev)
+                </span>
+                <div
+                  className="flex p-0.5 rounded-md border"
+                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border)' }}
+                >
+                  {(['free', 'plus', 'pro'] as PlanTier[]).map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      disabled={switchingPlan}
+                      onClick={() => void handleDevPlanChange(tier)}
+                      className="px-2.5 py-1 rounded text-[11px] font-medium capitalize cursor-pointer disabled:opacity-60"
+                      style={{
+                        backgroundColor: user.plan === tier ? 'var(--accent-subtle)' : 'transparent',
+                        color: user.plan === tier ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Theme */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
             <div>

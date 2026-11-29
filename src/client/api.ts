@@ -1,6 +1,11 @@
 import type {
   Article,
   FilterMode,
+  PlanLimits,
+  PlanLimitType,
+  PlanStatus,
+  PlanTier,
+  PlanUsage,
   Rule,
   RuleActions,
   RuleCondition,
@@ -13,6 +18,30 @@ import type {
   ViewMode,
 } from '../shared/types';
 
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  limitType?: PlanLimitType;
+  requiredPlan?: 'plus' | 'pro';
+
+  constructor(
+    message: string,
+    status: number,
+    meta?: { code?: string; limitType?: PlanLimitType; requiredPlan?: 'plus' | 'pro' }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = meta?.code;
+    this.limitType = meta?.limitType;
+    this.requiredPlan = meta?.requiredPlan;
+  }
+}
+
+export function isPlanLimitError(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.code === 'PLAN_LIMIT_REACHED';
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: 'same-origin',
@@ -22,28 +51,50 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers || {}),
     },
   });
-  const data = await res.json().catch(() => ({}));
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    code?: string;
+    limitType?: PlanLimitType;
+    requiredPlan?: 'plus' | 'pro';
+  };
   if (!res.ok) {
-    const errMsg = (data as { error?: string }).error || `Request failed (${res.status})`;
-    throw new Error(errMsg);
+    const errMsg = data.error || `Request failed (${res.status})`;
+    throw new ApiError(errMsg, res.status, {
+      code: data.code,
+      limitType: data.limitType,
+      requiredPlan: data.requiredPlan,
+    });
   }
   return data as T;
 }
 
 export const api = {
   // Auth
-  me: () => request<{ user: User | null }>('/api/auth/me'),
+  me: () => request<{ user: User | null; devPlanSwitchEnabled?: boolean }>('/api/auth/me'),
   login: (email: string, password: string) =>
-    request<{ user: User }>('/api/auth/login', {
+    request<{ user: User; devPlanSwitchEnabled?: boolean }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
   register: (email: string, username: string, password: string) =>
-    request<{ user: User }>('/api/auth/register', {
+    request<{ user: User; devPlanSwitchEnabled?: boolean }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({ email, username, password }),
     }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  getUsage: () =>
+    request<{
+      plan: PlanTier;
+      planStatus: PlanStatus;
+      planExpiresAt: number | null;
+      limits: PlanLimits;
+      usage: PlanUsage;
+    }>('/api/auth/usage'),
+  setDevPlan: (plan: PlanTier) =>
+    request<{ user: User; limits: PlanLimits; usage: PlanUsage }>('/api/auth/dev-plan', {
+      method: 'PATCH',
+      body: JSON.stringify({ plan }),
+    }),
   updatePreferences: (patch: Partial<UserPreferences>) =>
     request<{ preferences: UserPreferences }>('/api/auth/preferences', {
       method: 'PATCH',
@@ -124,7 +175,13 @@ export const api = {
 
   // OPML
   importOpml: (opmlXml: string) =>
-    request<{ imported: number; fetchedNow: number; remainingUnfetched: number; sidebar: SidebarSnapshot }>('/api/opml/import', {
+    request<{
+      imported: number;
+      skippedByPlanLimit?: number;
+      fetchedNow: number;
+      remainingUnfetched: number;
+      sidebar: SidebarSnapshot;
+    }>('/api/opml/import', {
       method: 'POST',
       body: JSON.stringify({ opmlXml }),
     }),
@@ -188,7 +245,12 @@ export const api = {
       body: JSON.stringify({ tagId, action }),
     }),
   mobilizeArticle: (articleId: string, force = false) =>
-    request<{ fullContentHtml: string; cached: boolean }>(
+    request<{
+      fullContentHtml: string;
+      cached: boolean;
+      mobilizationsToday?: number;
+      maxMobilizationsPerDay?: number | null;
+    }>(
       `/api/articles/${articleId}/mobilize${force ? '?force=1' : ''}`,
       { method: 'POST' }
     ),

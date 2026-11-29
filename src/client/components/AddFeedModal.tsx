@@ -1,15 +1,33 @@
 import React, { useState } from 'react';
-import { Rss, Upload, Sparkles, X, Check, Loader2 } from 'lucide-react';
-import { STARTER_FEEDS, type Folder, type SidebarSnapshot } from '../../shared/types';
-import { api } from '../api';
+import { Rss, Upload, Sparkles, X, Check, Loader2, ArrowUpRight } from 'lucide-react';
+import {
+  STARTER_FEEDS,
+  getPlanLimits,
+  type Folder,
+  type PlanTier,
+  type SidebarSnapshot,
+} from '../../shared/types';
+import { api, isPlanLimitError } from '../api';
 
 interface AddFeedModalProps {
+  plan: PlanTier;
+  currentFeedCount: number;
   folders: Folder[];
   onSubscribed: (sidebar: SidebarSnapshot, message: string) => void;
+  onOpenPricing: () => void;
   onClose: () => void;
 }
 
-export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribed, onClose }) => {
+export const AddFeedModal: React.FC<AddFeedModalProps> = ({
+  plan,
+  currentFeedCount,
+  folders,
+  onSubscribed,
+  onOpenPricing,
+  onClose,
+}) => {
+  const limits = getPlanLimits(plan);
+  const atFeedLimit = currentFeedCount >= limits.maxFeeds;
   const [tab, setTab] = useState<'url' | 'starter' | 'opml'>('url');
   const [url, setUrl] = useState('');
   const [folderId, setFolderId] = useState<string>('');
@@ -21,12 +39,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribe
   const [opmlText, setOpmlText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorIsPlanLimit, setErrorIsPlanLimit] = useState(false);
 
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!url.trim()) return;
     setBusy(true);
     setError(null);
+    setErrorIsPlanLimit(false);
     try {
       const res = await api.subscribeFeed({
         url: url.trim(),
@@ -40,6 +60,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribe
       );
       onClose();
     } catch (err) {
+      setErrorIsPlanLimit(isPlanLimitError(err));
       setError(err instanceof Error ? err.message : 'Failed to subscribe.');
     } finally {
       setBusy(false);
@@ -50,12 +71,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribe
     if (selectedStarters.size === 0) return;
     setBusy(true);
     setError(null);
+    setErrorIsPlanLimit(false);
     try {
       const res = await api.subscribeStarterPack(Array.from(selectedStarters));
       const okCount = res.results.filter((r) => r.ok).length;
       onSubscribed(res.sidebar, `Added ${okCount} starter feed${okCount === 1 ? '' : 's'}`);
       onClose();
     } catch (err) {
+      setErrorIsPlanLimit(isPlanLimitError(err));
       setError(err instanceof Error ? err.message : 'Failed to add starter feeds.');
     } finally {
       setBusy(false);
@@ -74,16 +97,22 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribe
     if (!opmlText.trim()) return;
     setBusy(true);
     setError(null);
+    setErrorIsPlanLimit(false);
     try {
       const res = await api.importOpml(opmlText);
+      const skippedNote =
+        res.skippedByPlanLimit && res.skippedByPlanLimit > 0
+          ? ` (${res.skippedByPlanLimit} skipped — ${limits.name} limit is ${limits.maxFeeds.toLocaleString()})`
+          : '';
       onSubscribed(
         res.sidebar,
         res.remainingUnfetched > 0
-          ? `Imported ${res.imported} feeds — syncing remaining ${res.remainingUnfetched} in background…`
-          : `Imported ${res.imported} feeds from OPML`
+          ? `Imported ${res.imported} feeds${skippedNote} — syncing remaining ${res.remainingUnfetched} in background…`
+          : `Imported ${res.imported} feeds from OPML${skippedNote}`
       );
       onClose();
     } catch (err) {
+      setErrorIsPlanLimit(isPlanLimitError(err));
       setError(err instanceof Error ? err.message : 'OPML import failed.');
     } finally {
       setBusy(false);
@@ -151,6 +180,34 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribe
         </div>
 
         <div className="p-5">
+          {/* Feed quota bar */}
+          <div
+            className="mb-4 px-3 py-2 rounded-md border flex items-center justify-between gap-2 text-xs"
+            style={{
+              backgroundColor: atFeedLimit ? 'rgba(220, 38, 38, 0.06)' : 'var(--bg-chrome)',
+              borderColor: atFeedLimit ? 'var(--danger)' : 'var(--border)',
+              color: atFeedLimit ? 'var(--danger)' : 'var(--text-secondary)',
+            }}
+          >
+            <span className="tabular-nums">
+              {currentFeedCount.toLocaleString()} / {limits.maxFeeds.toLocaleString()} feeds used ({limits.name})
+            </span>
+            {plan !== 'pro' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenPricing();
+                }}
+                className="font-medium inline-flex items-center gap-0.5 hover:underline cursor-pointer shrink-0"
+                style={{ color: 'var(--accent)' }}
+              >
+                <span>Upgrade</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
           {tab === 'url' && (
             <form onSubmit={handleSubscribe} className="space-y-4">
               <div>
@@ -239,8 +296,21 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribe
               </div>
 
               {error && (
-                <div className="text-xs px-3 py-2 rounded border" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
-                  {error}
+                <div className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                  <span>{error}</span>
+                  {errorIsPlanLimit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPricing();
+                      }}
+                      className="font-semibold underline shrink-0 cursor-pointer"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      View plans
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -322,8 +392,21 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribe
               </div>
 
               {error && (
-                <div className="text-xs px-3 py-2 rounded border" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
-                  {error}
+                <div className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                  <span>{error}</span>
+                  {errorIsPlanLimit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPricing();
+                      }}
+                      className="font-semibold underline shrink-0 cursor-pointer"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      View plans
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -383,8 +466,21 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribe
               </div>
 
               {error && (
-                <div className="text-xs px-3 py-2 rounded border" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
-                  {error}
+                <div className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                  <span>{error}</span>
+                  {errorIsPlanLimit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPricing();
+                      }}
+                      className="font-semibold underline shrink-0 cursor-pointer"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      View plans
+                    </button>
+                  )}
                 </div>
               )}
 

@@ -423,7 +423,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             <div>
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold">Free</h2>
-                {user && (
+                {user?.plan === 'free' && (
                   <span
                     className="px-2 py-0.5 rounded-full text-[11px] font-medium"
                     style={{ backgroundColor: 'var(--bg-hover)', color: 'var(--text-secondary)' }}
@@ -485,13 +485,22 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             <div>
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-semibold">Plus</h2>
-                <span
-                  className="px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1"
-                  style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
-                >
-                  <Sparkles className="w-3 h-3" />
-                  Most popular
-                </span>
+                {user?.plan === 'plus' ? (
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                    style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
+                  >
+                    Current plan
+                  </span>
+                ) : (
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1"
+                    style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    Most popular
+                  </span>
+                )}
               </div>
               <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
                 For everyday RSS readers who want speed and depth.
@@ -532,7 +541,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               className="mt-7 w-full py-2.5 px-4 rounded-lg text-sm font-medium text-white inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 cursor-pointer"
               style={{ backgroundColor: 'var(--accent)' }}
             >
-              <span>Choose Plus</span>
+              <span>{user?.plan === 'plus' ? 'Open reader' : 'Choose Plus'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -547,9 +556,12 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                 <h2 className="text-base font-semibold">Pro</h2>
                 <span
                   className="px-2 py-0.5 rounded-full text-[11px] font-medium"
-                  style={{ backgroundColor: 'var(--bg-chrome)', color: 'var(--text-muted)' }}
+                  style={{
+                    backgroundColor: user?.plan === 'pro' ? 'var(--accent-subtle)' : 'var(--bg-chrome)',
+                    color: user?.plan === 'pro' ? 'var(--accent)' : 'var(--text-muted)',
+                  }}
                 >
-                  Power archive
+                  {user?.plan === 'pro' ? 'Current plan' : 'Power archive'}
                 </span>
               </div>
               <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -591,7 +603,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               className="mt-7 w-full py-2.5 px-4 rounded-lg text-sm font-medium border transition-colors hover:bg-[var(--bg-hover)] cursor-pointer inline-flex items-center justify-center gap-1.5"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             >
-              <span>Choose Pro</span>
+              <span>{user?.plan === 'pro' ? 'Open reader' : 'Choose Pro'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

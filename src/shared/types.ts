@@ -1,3 +1,18 @@
+import type { PlanStatus, PlanTier } from './plans';
+
+export type { PlanLimits, PlanLimitType, PlanStatus, PlanTier, PlanUsage } from './plans';
+export {
+  PLAN_LIMITS,
+  getArchiveCutoffMs,
+  getPlanLimits,
+  getRecommendedUpgradePlan,
+  getUtcDateKey,
+  isAtPlanLimit,
+  normalizePlanStatus,
+  normalizePlanTier,
+  resolveEffectivePlan,
+} from './plans';
+
 export type ViewMode = 'list' | 'expanded' | 'column' | 'card' | 'magazine';
 export type ListDensity = 'comfort' | 'compact' | 'ultra';
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -37,6 +52,9 @@ export interface User {
   id: string;
   email: string;
   username: string;
+  plan: PlanTier;
+  planStatus: PlanStatus;
+  planExpiresAt: number | null;
   preferences: UserPreferences;
   createdAt: number;
 }

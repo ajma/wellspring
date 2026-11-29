@@ -3,7 +3,17 @@ import type { AppContext } from '../env';
 import { requireAuth } from '../auth';
 import { fetchAndMobilizeUrl } from '../mobilizer';
 import { buildFtsQuery } from '../search';
-import { MARK_UNREAD_MAX_AGE_MS, type Article } from '../../shared/types';
+import {
+  MARK_UNREAD_MAX_AGE_MS,
+  getArchiveCutoffMs,
+  getPlanLimits,
+  type Article,
+} from '../../shared/types';
+import {
+  checkDailyMobilizationLimit,
+  planLimitResponse,
+  recordDailyMobilization,
+} from '../plan-guard';
 
 export const articleRoutes = new Hono<AppContext>();
 
@@ -28,8 +38,13 @@ articleRoutes.get('/', async (c) => {
   const cursorParam = (c.req.query('cursor') || '').trim();
   const offset = cursorParam ? 0 : Math.max(0, Number(c.req.query('offset')) || 0);
 
-  const where: string[] = ['s.user_id = ?'];
-  const binds: unknown[] = [user.id, user.id]; // first bind for LEFT JOIN ua, second for s.user_id
+  const limits = getPlanLimits(user.plan);
+  const archiveCutoff = getArchiveCutoffMs(user.plan);
+  const isSavedStream = streamType === 'starred' || streamType === 'read_later' || streamType === 'tag';
+  const useLeftSubJoin = isSavedStream && limits.retainSavedAfterUnsubscribe;
+
+  const where: string[] = [];
+  const binds: unknown[] = [user.id, user.id]; // 1st for subscriptions join, 2nd for user_articles join
 
   if (streamType === 'starred') {
     where.push('COALESCE(ua.is_starred, 0) = 1');
@@ -40,6 +55,11 @@ articleRoutes.get('/', async (c) => {
     if (filter === 'unread' && streamType !== 'tag') {
       where.push(`${EFFECTIVE_IS_READ_SQL} = 0`);
     }
+  }
+
+  if (!isSavedStream && archiveCutoff !== null) {
+    where.push('a.published_at >= ?');
+    binds.push(archiveCutoff);
   }
 
   if (streamType === 'dashboard') {
@@ -93,6 +113,10 @@ articleRoutes.get('/', async (c) => {
   }
 
   const limitClause = offset > 0 ? 'LIMIT ? OFFSET ?' : 'LIMIT ?';
+  const whereSql = where.length > 0 ? where.join(' AND ') : '1 = 1';
+  const subJoinSql = useLeftSubJoin
+    ? 'LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?'
+    : 'JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?';
 
   const sql = `
     SELECT
@@ -107,10 +131,10 @@ articleRoutes.get('/', async (c) => {
       COALESCE(ua.is_read_later, 0) AS is_read_later,
       COALESCE(ua.is_muted, 0) AS is_muted
     FROM articles a
-    JOIN subscriptions s ON s.feed_id = a.feed_id
+    ${subJoinSql}
     JOIN feeds f ON f.id = a.feed_id
     LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
-    WHERE ${where.join(' AND ')}
+    WHERE ${whereSql}
     ORDER BY a.published_at ${orderDir}, a.id ${orderDir}
     ${limitClause}
   `;
@@ -199,46 +223,93 @@ articleRoutes.get('/', async (c) => {
 articleRoutes.get('/:id', async (c) => {
   const user = c.get('user');
   const articleId = c.req.param('id');
+  const limits = getPlanLimits(user.plan);
 
-  const r = await c.env.DB.prepare(
-    `SELECT
-       a.id, a.feed_id, a.url, a.title, a.author, a.summary, a.content_html,
-       a.full_content_html, a.thumbnail_url, a.published_at,
-       COALESCE(s.custom_title, f.title) AS feed_title,
-       f.icon_url AS feed_icon_url,
-       f.site_url AS feed_site_url,
-       s.folder_id,
-       ${EFFECTIVE_IS_READ_SQL} AS is_read,
-       COALESCE(ua.is_starred, 0) AS is_starred,
-       COALESCE(ua.is_read_later, 0) AS is_read_later,
-       COALESCE(ua.is_muted, 0) AS is_muted
-     FROM articles a
-     JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
-     JOIN feeds f ON f.id = a.feed_id
-     LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
-     WHERE a.id = ?`
-  )
-    .bind(user.id, user.id, articleId)
-    .first<{
-      id: string;
-      feed_id: string;
-      url: string;
-      title: string;
-      author: string | null;
-      summary: string | null;
-      content_html: string | null;
-      full_content_html: string | null;
-      thumbnail_url: string | null;
-      published_at: number;
-      feed_title: string;
-      feed_icon_url: string | null;
-      feed_site_url: string | null;
-      folder_id: string | null;
-      is_read: number;
-      is_starred: number;
-      is_read_later: number;
-      is_muted: number;
-    }>();
+  const r = limits.retainSavedAfterUnsubscribe
+    ? await c.env.DB.prepare(
+        `SELECT
+           a.id, a.feed_id, a.url, a.title, a.author, a.summary, a.content_html,
+           a.full_content_html, a.thumbnail_url, a.published_at,
+           COALESCE(s.custom_title, f.title) AS feed_title,
+           f.icon_url AS feed_icon_url,
+           f.site_url AS feed_site_url,
+           s.folder_id,
+           ${EFFECTIVE_IS_READ_SQL} AS is_read,
+           COALESCE(ua.is_starred, 0) AS is_starred,
+           COALESCE(ua.is_read_later, 0) AS is_read_later,
+           COALESCE(ua.is_muted, 0) AS is_muted
+         FROM articles a
+         LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+         JOIN feeds f ON f.id = a.feed_id
+         LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+         WHERE a.id = ?
+           AND (
+             s.id IS NOT NULL
+             OR COALESCE(ua.is_starred, 0) = 1
+             OR COALESCE(ua.is_read_later, 0) = 1
+             OR EXISTS (SELECT 1 FROM article_tags at2 WHERE at2.article_id = a.id AND at2.user_id = ?)
+           )`
+      )
+        .bind(user.id, user.id, articleId, user.id)
+        .first<{
+          id: string;
+          feed_id: string;
+          url: string;
+          title: string;
+          author: string | null;
+          summary: string | null;
+          content_html: string | null;
+          full_content_html: string | null;
+          thumbnail_url: string | null;
+          published_at: number;
+          feed_title: string;
+          feed_icon_url: string | null;
+          feed_site_url: string | null;
+          folder_id: string | null;
+          is_read: number;
+          is_starred: number;
+          is_read_later: number;
+          is_muted: number;
+        }>()
+    : await c.env.DB.prepare(
+        `SELECT
+           a.id, a.feed_id, a.url, a.title, a.author, a.summary, a.content_html,
+           a.full_content_html, a.thumbnail_url, a.published_at,
+           COALESCE(s.custom_title, f.title) AS feed_title,
+           f.icon_url AS feed_icon_url,
+           f.site_url AS feed_site_url,
+           s.folder_id,
+           ${EFFECTIVE_IS_READ_SQL} AS is_read,
+           COALESCE(ua.is_starred, 0) AS is_starred,
+           COALESCE(ua.is_read_later, 0) AS is_read_later,
+           COALESCE(ua.is_muted, 0) AS is_muted
+         FROM articles a
+         JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+         JOIN feeds f ON f.id = a.feed_id
+         LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+         WHERE a.id = ?`
+      )
+        .bind(user.id, user.id, articleId)
+        .first<{
+          id: string;
+          feed_id: string;
+          url: string;
+          title: string;
+          author: string | null;
+          summary: string | null;
+          content_html: string | null;
+          full_content_html: string | null;
+          thumbnail_url: string | null;
+          published_at: number;
+          feed_title: string;
+          feed_icon_url: string | null;
+          feed_site_url: string | null;
+          folder_id: string | null;
+          is_read: number;
+          is_starred: number;
+          is_read_later: number;
+          is_muted: number;
+        }>();
 
   if (!r) return c.json({ error: 'Article not found' }, 404);
 
@@ -576,7 +647,14 @@ articleRoutes.post('/:id/tags', async (c) => {
 });
 
 articleRoutes.post('/:id/mobilize', async (c) => {
+  const user = c.get('user');
   const articleId = c.req.param('id');
+
+  const quota = await checkDailyMobilizationLimit(c.env.DB, user);
+  if (quota.violation) {
+    return planLimitResponse(c, quota.violation);
+  }
+
   const row = await c.env.DB.prepare('SELECT id, url, full_content_html FROM articles WHERE id = ?')
     .bind(articleId)
     .first<{ id: string; url: string; full_content_html: string | null }>();
@@ -585,7 +663,13 @@ articleRoutes.post('/:id/mobilize', async (c) => {
 
   const force = c.req.query('force') === '1';
   if (row.full_content_html && !force) {
-    return c.json({ fullContentHtml: row.full_content_html, cached: true });
+    const usedToday = quota.limit !== null ? await recordDailyMobilization(c.env.DB, user.id) : 0;
+    return c.json({
+      fullContentHtml: row.full_content_html,
+      cached: true,
+      mobilizationsToday: usedToday,
+      maxMobilizationsPerDay: quota.limit,
+    });
   }
 
   try {
@@ -593,7 +677,13 @@ articleRoutes.post('/:id/mobilize', async (c) => {
     await c.env.DB.prepare('UPDATE articles SET full_content_html = ? WHERE id = ?')
       .bind(extracted, articleId)
       .run();
-    return c.json({ fullContentHtml: extracted, cached: false });
+    const usedToday = quota.limit !== null ? await recordDailyMobilization(c.env.DB, user.id) : 0;
+    return c.json({
+      fullContentHtml: extracted,
+      cached: false,
+      mobilizationsToday: usedToday,
+      maxMobilizationsPerDay: quota.limit,
+    });
   } catch (err) {
     return c.json(
       { error: err instanceof Error ? err.message : 'Failed to extract full article content.' },

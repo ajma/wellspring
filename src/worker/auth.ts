@@ -1,7 +1,13 @@
 import type { Context, Next } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppContext } from './env';
-import { DEFAULT_PREFERENCES, type User, type UserPreferences } from '../shared/types';
+import {
+  DEFAULT_PREFERENCES,
+  normalizePlanStatus,
+  resolveEffectivePlan,
+  type User,
+  type UserPreferences,
+} from '../shared/types';
 
 const SESSION_COOKIE = 'wellspring_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -125,7 +131,7 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
   const now = Date.now();
 
   const row = await c.env.DB.prepare(
-    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.preferences_json, u.created_at
+    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.plan, u.plan_status, u.plan_expires_at, u.preferences_json, u.created_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.expires_at > ?`
@@ -137,6 +143,9 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
       id: string;
       email: string;
       username: string;
+      plan: string;
+      plan_status: string;
+      plan_expires_at: number | null;
       preferences_json: string;
       created_at: number;
     }>();
@@ -149,6 +158,9 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
       id: row.id,
       email: row.email,
       username: row.username,
+      plan: resolveEffectivePlan(row.plan, row.plan_status, row.plan_expires_at, now),
+      planStatus: normalizePlanStatus(row.plan_status),
+      planExpiresAt: row.plan_expires_at,
       preferences: parsePreferences(row.preferences_json),
       createdAt: row.created_at,
     },

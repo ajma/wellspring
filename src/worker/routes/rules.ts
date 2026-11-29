@@ -2,7 +2,13 @@ import { Hono } from 'hono';
 import type { AppContext } from '../env';
 import { generateId, requireAuth } from '../auth';
 import { applyRulesForUserArticles, mapDbRule, type RuleEvalArticle } from '../rules';
-import type { RuleActions, RuleCondition, ViewMode } from '../../shared/types';
+import { getArchiveCutoffMs, type RuleActions, type RuleCondition, type ViewMode } from '../../shared/types';
+import {
+  checkRegexRulePermission,
+  checkRuleLimit,
+  checkTagLimit,
+  planLimitResponse,
+} from '../plan-guard';
 import { getSidebarSnapshot } from './feeds';
 import { EFFECTIVE_IS_READ_SQL } from './articles';
 
@@ -44,8 +50,13 @@ rulesAndTagsRoutes.post('/tags', async (c) => {
     .first<{ id: string; name: string; color: string }>();
 
   if (existing) {
-    const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
     return c.json({ tag: { ...existing, viewMode: null, articleCount: 0 }, sidebar });
+  }
+
+  const tagViolation = await checkTagLimit(c.env.DB, user);
+  if (tagViolation) {
+    return planLimitResponse(c, tagViolation);
   }
 
   const id = generateId();
@@ -53,7 +64,7 @@ rulesAndTagsRoutes.post('/tags', async (c) => {
     .bind(id, user.id, name, color, Date.now())
     .run();
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ tag: { id, name, color, viewMode: null, articleCount: 0 }, sidebar }, 201);
 });
 
@@ -84,7 +95,7 @@ rulesAndTagsRoutes.patch('/tags/:id', async (c) => {
       .bind(...binds)
       .run();
   }
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ sidebar });
 });
 
@@ -92,7 +103,7 @@ rulesAndTagsRoutes.delete('/tags/:id', async (c) => {
   const user = c.get('user');
   const tagId = c.req.param('id');
   await c.env.DB.prepare('DELETE FROM tags WHERE id = ? AND user_id = ?').bind(tagId, user.id).run();
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ sidebar });
 });
 
@@ -138,6 +149,15 @@ rulesAndTagsRoutes.post('/rules', async (c) => {
   const conditions = (body.conditions || []).filter((cond) => cond.value && cond.value.trim());
   if (!name) return c.json({ error: 'Rule name is required.' }, 400);
   if (conditions.length === 0) return c.json({ error: 'At least one condition is required.' }, 400);
+
+  const ruleLimitViolation = await checkRuleLimit(c.env.DB, user);
+  if (ruleLimitViolation) {
+    return planLimitResponse(c, ruleLimitViolation);
+  }
+  const regexViolation = checkRegexRulePermission(user, conditions);
+  if (regexViolation) {
+    return planLimitResponse(c, regexViolation);
+  }
 
   const id = generateId();
   const now = Date.now();
@@ -219,6 +239,10 @@ rulesAndTagsRoutes.patch('/rules/:id', async (c) => {
     binds.push(body.matchMode);
   }
   if (body.conditions) {
+    const regexViolation = checkRegexRulePermission(user, body.conditions);
+    if (regexViolation) {
+      return planLimitResponse(c, regexViolation);
+    }
     sets.push('conditions_json = ?');
     binds.push(JSON.stringify(body.conditions));
   }
@@ -264,16 +288,20 @@ rulesAndTagsRoutes.delete('/rules/:id', async (c) => {
 
 rulesAndTagsRoutes.post('/rules/run', async (c) => {
   const user = c.get('user');
+  const archiveCutoff = getArchiveCutoffMs(user.plan);
+  const archiveClause = archiveCutoff !== null ? 'AND a.published_at >= ?' : '';
+  const queryBinds: unknown[] = archiveCutoff !== null ? [user.id, user.id, archiveCutoff] : [user.id, user.id];
+
   const { results } = await c.env.DB.prepare(
     `SELECT a.id, a.feed_id, s.folder_id, a.title, a.content_html, a.summary, a.author, a.url
      FROM articles a
      JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
      LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
-     WHERE ${EFFECTIVE_IS_READ_SQL} = 0 AND COALESCE(ua.is_muted, 0) = 0
+     WHERE ${EFFECTIVE_IS_READ_SQL} = 0 AND COALESCE(ua.is_muted, 0) = 0 ${archiveClause}
      ORDER BY a.published_at DESC
      LIMIT 400`
   )
-    .bind(user.id, user.id)
+    .bind(...queryBinds)
     .all<{
       id: string;
       feed_id: string;
@@ -297,6 +325,6 @@ rulesAndTagsRoutes.post('/rules/run', async (c) => {
   }));
 
   const matched = await applyRulesForUserArticles(c.env.DB, user.id, evalArticles);
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ evaluated: evalArticles.length, matched, sidebar });
 });

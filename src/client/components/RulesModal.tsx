@@ -1,32 +1,39 @@
 import React, { useEffect, useState } from 'react';
-import { Sliders, Plus, Trash2, Play, X, Loader2 } from 'lucide-react';
-import type {
-  Folder,
-  Rule,
-  RuleCondition,
-  RuleField,
-  RuleOperator,
-  SidebarSnapshot,
-  Subscription,
-  Tag,
+import { Sliders, Plus, Trash2, Play, X, Loader2, ArrowUpRight } from 'lucide-react';
+import {
+  getPlanLimits,
+  type Folder,
+  type PlanTier,
+  type Rule,
+  type RuleCondition,
+  type RuleField,
+  type RuleOperator,
+  type SidebarSnapshot,
+  type Subscription,
+  type Tag,
 } from '../../shared/types';
-import { api } from '../api';
+import { api, isPlanLimitError } from '../api';
 
 interface RulesModalProps {
+  plan: PlanTier;
   folders: Folder[];
   subscriptions: Subscription[];
   tags: Tag[];
   onRulesApplied: (sidebar: SidebarSnapshot, message: string) => void;
+  onOpenPricing: () => void;
   onClose: () => void;
 }
 
 export const RulesModal: React.FC<RulesModalProps> = ({
+  plan,
   folders,
   subscriptions,
   tags,
   onRulesApplied,
+  onOpenPricing,
   onClose,
 }) => {
+  const limits = getPlanLimits(plan);
   const [rules, setRules] = useState<Rule[]>([]);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
@@ -44,7 +51,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
   const [mute, setMute] = useState(false);
   const [addTagId, setAddTagId] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [errorIsPlanLimit, setErrorIsPlanLimit] = useState(false);
   const [saving, setSaving] = useState(false);
+  const atRuleLimit = limits.maxRules !== null && rules.length >= limits.maxRules;
 
   useEffect(() => {
     void api.getRules().then((res) => {
@@ -67,6 +76,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
     }
 
     setSaving(true);
+    setErrorIsPlanLimit(false);
     try {
       const res = await api.createRule({
         name: name.trim(),
@@ -91,6 +101,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({
       setMute(false);
       setAddTagId('');
     } catch (err) {
+      setErrorIsPlanLimit(isPlanLimitError(err));
       setError(err instanceof Error ? err.message : 'Failed to save rule.');
     } finally {
       setSaving(false);
@@ -174,7 +185,28 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             className="p-4 rounded-lg border space-y-3.5"
             style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
           >
-            <div className="text-xs font-semibold">Create new rule</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold">Create new rule</div>
+              <div className="flex items-center gap-2 text-[11px] tabular-nums" style={{ color: atRuleLimit ? 'var(--danger)' : 'var(--text-muted)' }}>
+                <span>
+                  {rules.length} / {limits.maxRules === null ? 'Unlimited' : limits.maxRules} ({limits.name})
+                </span>
+                {plan !== 'pro' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPricing();
+                    }}
+                    className="font-medium inline-flex items-center gap-0.5 hover:underline cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <span>Upgrade</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <input
@@ -290,7 +322,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({
                     <option value="contains">contains</option>
                     <option value="not_contains">does not contain</option>
                     <option value="equals">equals</option>
-                    <option value="regex">matches regex</option>
+                    <option value="regex" disabled={!limits.allowRegexRules}>
+                      {limits.allowRegexRules ? 'matches regex' : 'matches regex (Plus/Pro)'}
+                    </option>
                   </select>
                   <input
                     type="text"
@@ -365,8 +399,21 @@ export const RulesModal: React.FC<RulesModalProps> = ({
             </div>
 
             {error && (
-              <div className="text-xs" style={{ color: 'var(--danger)' }}>
-                {error}
+              <div className="text-xs flex items-center justify-between gap-2" style={{ color: 'var(--danger)' }}>
+                <span>{error}</span>
+                {errorIsPlanLimit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPricing();
+                    }}
+                    className="font-semibold underline shrink-0 cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    View plans
+                  </button>
+                )}
               </div>
             )}
 

@@ -10,7 +10,16 @@ import {
   requireAuth,
   verifyPassword,
 } from '../auth';
-import { DEFAULT_PREFERENCES, type UserPreferences } from '../../shared/types';
+import {
+  DEFAULT_PREFERENCES,
+  getPlanLimits,
+  normalizePlanStatus,
+  normalizePlanTier,
+  resolveEffectivePlan,
+  type PlanTier,
+  type UserPreferences,
+} from '../../shared/types';
+import { getUserPlanUsage } from '../plan-guard';
 
 export const authRoutes = new Hono<AppContext>();
 
@@ -55,9 +64,13 @@ authRoutes.post('/register', async (c) => {
         id,
         email,
         username,
+        plan: 'free' as PlanTier,
+        planStatus: 'active' as const,
+        planExpiresAt: null,
         preferences: DEFAULT_PREFERENCES,
         createdAt: now,
       },
+      devPlanSwitchEnabled: c.env.ALLOW_DEV_PLAN_SWITCH === 'true',
     },
     201
   );
@@ -73,7 +86,7 @@ authRoutes.post('/login', async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    'SELECT id, email, username, password_hash, password_salt, preferences_json, created_at FROM users WHERE email = ?'
+    'SELECT id, email, username, password_hash, password_salt, plan, plan_status, plan_expires_at, preferences_json, created_at FROM users WHERE email = ?'
   )
     .bind(email)
     .first<{
@@ -82,6 +95,9 @@ authRoutes.post('/login', async (c) => {
       username: string;
       password_hash: string;
       password_salt: string;
+      plan: string;
+      plan_status: string;
+      plan_expires_at: number | null;
       preferences_json: string;
       created_at: number;
     }>();
@@ -102,9 +118,13 @@ authRoutes.post('/login', async (c) => {
       id: row.id,
       email: row.email,
       username: row.username,
+      plan: resolveEffectivePlan(row.plan, row.plan_status, row.plan_expires_at),
+      planStatus: normalizePlanStatus(row.plan_status),
+      planExpiresAt: row.plan_expires_at,
       preferences: parsePreferences(row.preferences_json),
       createdAt: row.created_at,
     },
+    devPlanSwitchEnabled: c.env.ALLOW_DEV_PLAN_SWITCH === 'true',
   });
 });
 
@@ -116,9 +136,52 @@ authRoutes.post('/logout', async (c) => {
 authRoutes.get('/me', async (c) => {
   const session = await getSessionUser(c);
   if (!session) {
-    return c.json({ user: null });
+    return c.json({ user: null, devPlanSwitchEnabled: c.env.ALLOW_DEV_PLAN_SWITCH === 'true' });
   }
-  return c.json({ user: session.user });
+  return c.json({
+    user: session.user,
+    devPlanSwitchEnabled: c.env.ALLOW_DEV_PLAN_SWITCH === 'true',
+  });
+});
+
+authRoutes.get('/usage', requireAuth, async (c) => {
+  const user = c.get('user');
+  const usage = await getUserPlanUsage(c.env.DB, user.id);
+  return c.json({
+    plan: user.plan,
+    planStatus: user.planStatus,
+    planExpiresAt: user.planExpiresAt,
+    limits: getPlanLimits(user.plan),
+    usage,
+  });
+});
+
+// Local development helper for testing plan tiers (strictly disabled unless ALLOW_DEV_PLAN_SWITCH=true)
+authRoutes.patch('/dev-plan', requireAuth, async (c) => {
+  if (c.env.ALLOW_DEV_PLAN_SWITCH !== 'true') {
+    return c.json({ error: 'Not found' }, 404);
+  }
+  const user = c.get('user');
+  const body = await c.req.json<{ plan?: string }>().catch(() => ({} as { plan?: string }));
+  const nextPlan = normalizePlanTier(body.plan);
+
+  await c.env.DB.prepare('UPDATE users SET plan = ?, plan_status = ?, plan_expires_at = NULL WHERE id = ?')
+    .bind(nextPlan, 'active', user.id)
+    .run();
+
+  const updatedUser = {
+    ...user,
+    plan: nextPlan,
+    planStatus: 'active' as const,
+    planExpiresAt: null,
+  };
+  const usage = await getUserPlanUsage(c.env.DB, user.id);
+
+  return c.json({
+    user: updatedUser,
+    limits: getPlanLimits(nextPlan),
+    usage,
+  });
 });
 
 authRoutes.patch('/preferences', requireAuth, async (c) => {
