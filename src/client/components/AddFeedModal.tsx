@@ -1,0 +1,416 @@
+import React, { useState } from 'react';
+import { Rss, Upload, Sparkles, X, Check, Loader2 } from 'lucide-react';
+import { STARTER_FEEDS, type Folder, type SidebarSnapshot } from '../../shared/types';
+import { api } from '../api';
+
+interface AddFeedModalProps {
+  folders: Folder[];
+  onSubscribed: (sidebar: SidebarSnapshot, message: string) => void;
+  onClose: () => void;
+}
+
+export const AddFeedModal: React.FC<AddFeedModalProps> = ({ folders, onSubscribed, onClose }) => {
+  const [tab, setTab] = useState<'url' | 'starter' | 'opml'>('url');
+  const [url, setUrl] = useState('');
+  const [folderId, setFolderId] = useState<string>('');
+  const [newFolderName, setNewFolderName] = useState('');
+  const [customTitle, setCustomTitle] = useState('');
+  const [selectedStarters, setSelectedStarters] = useState<Set<string>>(
+    () => new Set(STARTER_FEEDS.map((f) => f.url))
+  );
+  const [opmlText, setOpmlText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!url.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.subscribeFeed({
+        url: url.trim(),
+        folderId: folderId || null,
+        newFolderName: !folderId && newFolderName.trim() ? newFolderName.trim() : null,
+        customTitle: customTitle.trim() || null,
+      });
+      onSubscribed(
+        res.sidebar,
+        `Subscribed to ${res.title} (${res.newArticlesCount} new articles)`
+      );
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to subscribe.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStarterPack = async () => {
+    if (selectedStarters.size === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.subscribeStarterPack(Array.from(selectedStarters));
+      const okCount = res.results.filter((r) => r.ok).length;
+      onSubscribed(res.sidebar, `Added ${okCount} starter feed${okCount === 1 ? '' : 's'}`);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add starter feeds.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpmlFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setOpmlText(text);
+  };
+
+  const handleOpmlImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!opmlText.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.importOpml(opmlText);
+      onSubscribed(
+        res.sidebar,
+        res.remainingUnfetched > 0
+          ? `Imported ${res.imported} feeds — syncing remaining ${res.remainingUnfetched} in background…`
+          : `Imported ${res.imported} feeds from OPML`
+      );
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'OPML import failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg rounded-xl border overflow-hidden"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-strong)',
+          boxShadow: 'var(--shadow-modal)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className="px-5 py-3.5 border-b flex items-center justify-between"
+          style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+        >
+          <div className="flex items-center gap-2">
+            <Rss className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+            <h2 className="text-sm font-semibold">Add Subscriptions</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Tabs */}
+        <div
+          className="px-5 pt-3 border-b flex gap-4 text-xs font-medium"
+          style={{ borderColor: 'var(--border)' }}
+        >
+          {[
+            { id: 'url' as const, label: 'Feed or Site URL', Icon: Rss },
+            { id: 'starter' as const, label: 'Starter Pack', Icon: Sparkles },
+            { id: 'opml' as const, label: 'Import OPML', Icon: Upload },
+          ].map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setTab(id);
+                setError(null);
+              }}
+              className="pb-2.5 border-b-2 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              style={{
+                borderColor: tab === id ? 'var(--accent)' : 'transparent',
+                color: tab === id ? 'var(--accent)' : 'var(--text-muted)',
+              }}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="p-5">
+          {tab === 'url' && (
+            <form onSubmit={handleSubscribe} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Feed or website URL
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://blog.cloudflare.com or https://hnrss.org/frontpage"
+                  className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                  Supports RSS 2.0, Atom, JSON Feed, and automatic feed discovery from normal website URLs.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Folder (optional)
+                  </label>
+                  <select
+                    value={folderId}
+                    onChange={(e) => setFolderId(e.target.value)}
+                    className="w-full px-2.5 py-2 text-sm rounded-md border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <option value="">No folder (top-level)</option>
+                    {folders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Or create new folder
+                  </label>
+                  <input
+                    type="text"
+                    disabled={Boolean(folderId)}
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="e.g. Engineering"
+                    className="w-full px-3 py-2 text-sm rounded-md border outline-none disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Custom name (optional)
+                </label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder="Leave blank to use feed title"
+                  className="w-full px-3 py-2 text-sm rounded-md border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              {error && (
+                <div className="text-xs px-3 py-2 rounded border" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                  {error}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {busy ? 'Discovering & fetching…' : 'Subscribe'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {tab === 'starter' && (
+            <div className="space-y-4">
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Pick curated feeds to subscribe and fetch live articles right away:
+              </p>
+
+              <div className="space-y-2 max-h-64 overflow-y-auto">
+                {STARTER_FEEDS.map((feed) => {
+                  const checked = selectedStarters.has(feed.url);
+                  return (
+                    <button
+                      key={feed.url}
+                      type="button"
+                      onClick={() => {
+                        setSelectedStarters((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(feed.url)) next.delete(feed.url);
+                          else next.add(feed.url);
+                          return next;
+                        });
+                      }}
+                      className="w-full p-2.5 rounded-lg border flex items-start gap-3 text-left cursor-pointer hover:bg-[var(--bg-hover)]"
+                      style={{
+                        borderColor: checked ? 'var(--accent)' : 'var(--border)',
+                        backgroundColor: checked ? 'var(--bg-selected)' : 'transparent',
+                      }}
+                    >
+                      <div
+                        className="w-4 h-4 mt-0.5 rounded border flex items-center justify-center shrink-0"
+                        style={{
+                          backgroundColor: checked ? 'var(--accent)' : 'transparent',
+                          borderColor: checked ? 'var(--accent)' : 'var(--border-strong)',
+                        }}
+                      >
+                        {checked && <Check className="w-3 h-3 text-white" />}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium truncate">{feed.title}</span>
+                          <span
+                            className="text-[11px] px-1.5 py-0.5 rounded shrink-0"
+                            style={{ backgroundColor: 'var(--bg-chrome)', color: 'var(--text-muted)' }}
+                          >
+                            {feed.folder}
+                          </span>
+                        </div>
+                        <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          {feed.description}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {error && (
+                <div className="text-xs px-3 py-2 rounded border" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                  {error}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStarterPack}
+                  disabled={busy || selectedStarters.size === 0}
+                  className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {busy ? 'Subscribing…' : `Subscribe to ${selectedStarters.size} feeds`}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'opml' && (
+            <form onSubmit={handleOpmlImport} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  Upload OPML file (.opml or .xml)
+                </label>
+                <input
+                  type="file"
+                  accept=".opml,.xml,text/xml,application/xml"
+                  onChange={handleOpmlFile}
+                  className="block w-full text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:text-xs file:font-medium file:cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Or paste OPML XML
+                </label>
+                <textarea
+                  rows={6}
+                  value={opmlText}
+                  onChange={(e) => setOpmlText(e.target.value)}
+                  placeholder='<opml version="2.0">...</opml>'
+                  className="w-full px-3 py-2 text-xs font-mono rounded-md border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              {error && (
+                <div className="text-xs px-3 py-2 rounded border" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                  {error}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || !opmlText.trim()}
+                  className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {busy ? 'Importing…' : 'Import OPML'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

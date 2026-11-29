@@ -1,0 +1,143 @@
+import React from 'react';
+import {
+  Star,
+  Bookmark,
+  CheckCircle2,
+  Circle,
+  FileText,
+  Tag as TagIcon,
+  ExternalLink,
+  ArrowUpToLine,
+  ArrowDownToLine,
+} from 'lucide-react';
+import type { Article } from '../../shared/types';
+
+interface ArticleActionsBarProps {
+  article: Article;
+  showMobilized: boolean;
+  mobilizing: boolean;
+  onToggleRead: () => void;
+  onToggleStar: () => void;
+  onToggleReadLater: () => void;
+  onToggleMobilize: () => void;
+  onOpenTags: () => void;
+  onOpenOriginal: () => void;
+  onMarkAboveRead?: () => void;
+  onMarkBelowRead?: () => void;
+}
+
+export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
+  article,
+  showMobilized,
+  mobilizing,
+  onToggleRead,
+  onToggleStar,
+  onToggleReadLater,
+  onToggleMobilize,
+  onOpenTags,
+  onOpenOriginal,
+  onMarkAboveRead,
+  onMarkBelowRead,
+}) => {
+  const btnClass =
+    'touch-action-btn inline-flex items-center gap-1.5 sm:gap-1 px-2.5 sm:px-2 py-2 sm:py-1 rounded-md sm:rounded text-xs font-medium leading-none shrink-0 whitespace-nowrap transition-colors cursor-pointer hover:bg-[var(--bg-hover)]';
+
+  return (
+    <div
+      className="flex items-center gap-1 sm:gap-0.5 text-xs overflow-x-auto no-scrollbar sm:flex-wrap"
+      style={{ color: 'var(--text-secondary)' }}
+    >
+      <button
+        type="button"
+        onClick={onToggleStar}
+        title="Star / Favorite (f or s)"
+        className={btnClass}
+        style={{ color: article.isStarred ? 'var(--star)' : 'var(--text-secondary)' }}
+      >
+        <Star className="w-3.5 h-3.5" fill={article.isStarred ? 'currentColor' : 'none'} />
+        <span>{article.isStarred ? 'Starred' : 'Star'}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={onToggleReadLater}
+        title="Save for Read Later (l)"
+        className={btnClass}
+        style={{ color: article.isReadLater ? 'var(--accent)' : 'var(--text-secondary)' }}
+      >
+        <Bookmark className="w-3.5 h-3.5" fill={article.isReadLater ? 'currentColor' : 'none'} />
+        <span>{article.isReadLater ? 'Saved' : 'Read later'}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={onToggleRead}
+        title="Toggle read/unread (m)"
+        className={btnClass}
+      >
+        {article.isRead ? (
+          <Circle className="w-3.5 h-3.5" />
+        ) : (
+          <CheckCircle2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+        )}
+        <span>{article.isRead ? 'Keep unread' : 'Mark read'}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={onToggleMobilize}
+        disabled={mobilizing}
+        title="Load full article content (w)"
+        className={btnClass}
+        style={{ color: showMobilized ? 'var(--accent)' : 'var(--text-secondary)' }}
+      >
+        <FileText className="w-3.5 h-3.5" />
+        <span>{mobilizing ? 'Loading…' : showMobilized ? 'Full text' : 'Mobilize'}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={onOpenTags}
+        title="Manage tags (t)"
+        className={btnClass}
+      >
+        <TagIcon className="w-3.5 h-3.5" />
+        <span>Tag{article.tags.length > 0 ? ` (${article.tags.length})` : ''}</span>
+      </button>
+
+      {onMarkAboveRead && (
+        <button
+          type="button"
+          onClick={onMarkAboveRead}
+          title="Mark this and all above as read (Ctrl+m)"
+          className={btnClass}
+        >
+          <ArrowUpToLine className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Read above</span>
+        </button>
+      )}
+
+      {onMarkBelowRead && (
+        <button
+          type="button"
+          onClick={onMarkBelowRead}
+          title="Mark this and all below as read (Shift+m)"
+          className={btnClass}
+        >
+          <ArrowDownToLine className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Read below</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={onOpenOriginal}
+        title="Open original page (v)"
+        className={btnClass}
+      >
+        <ExternalLink className="w-3.5 h-3.5" />
+        <span className="hidden sm:inline">Original</span>
+      </button>
+    </div>
+  );
+};

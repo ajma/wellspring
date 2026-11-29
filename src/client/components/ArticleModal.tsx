@@ -1,0 +1,154 @@
+import React, { useEffect, useRef } from 'react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import type { Article, FontFamily } from '../../shared/types';
+import { ArticleActionsBar } from './ArticleActionsBar';
+import { ArticleBody } from './ArticleBody';
+
+interface ArticleModalProps {
+  article: Article;
+  hasPrev: boolean;
+  hasNext: boolean;
+  fontSize: number;
+  fontFamily: FontFamily;
+  showMobilized: boolean;
+  mobilizing: boolean;
+  scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
+  onPrev: () => void;
+  onNext: () => void;
+  onClose: () => void;
+  onToggleRead: () => void;
+  onToggleStar: () => void;
+  onToggleReadLater: () => void;
+  onToggleMobilize: () => void;
+  onOpenTags: () => void;
+  onOpenOriginal: () => void;
+  onMarkAboveRead: () => void;
+  onMarkBelowRead: () => void;
+}
+
+export const ArticleModal: React.FC<ArticleModalProps> = ({
+  article,
+  hasPrev,
+  hasNext,
+  fontSize,
+  fontFamily,
+  showMobilized,
+  mobilizing,
+  scrollContainerRef,
+  onPrev,
+  onNext,
+  onClose,
+  onToggleRead,
+  onToggleStar,
+  onToggleReadLater,
+  onToggleMobilize,
+  onOpenTags,
+  onOpenOriginal,
+  onMarkAboveRead,
+  onMarkBelowRead,
+}) => {
+  const localRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = scrollContainerRef ?? localRef;
+  const navDirectionRef = useRef<'next' | 'prev'>('next');
+
+  useEffect(() => {
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [article.id, bodyRef]);
+
+  const handlePrev = () => {
+    navDirectionRef.current = 'prev';
+    onPrev();
+  };
+
+  const handleNext = () => {
+    navDirectionRef.current = 'next';
+    onNext();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center p-0 sm:p-6 bg-black/50 modal-backdrop-enter"
+      onClick={onClose}
+    >
+      <div
+        className="w-full h-full sm:h-auto sm:max-w-[92vw] xl:max-w-[1400px] max-h-[100dvh] sm:max-h-[92vh] rounded-none sm:rounded-xl border-0 sm:border flex flex-col overflow-hidden modal-panel-enter"
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          borderColor: 'var(--border-strong)',
+          boxShadow: 'var(--shadow-modal)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top bar */}
+        <div
+          className="px-2.5 sm:px-4 py-1.5 border-b flex items-center justify-between gap-2 shrink-0"
+          style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+        >
+          <div className="min-w-0 flex-1">
+            <ArticleActionsBar
+              article={article}
+              showMobilized={showMobilized}
+              mobilizing={mobilizing}
+              onToggleRead={onToggleRead}
+              onToggleStar={onToggleStar}
+              onToggleReadLater={onToggleReadLater}
+              onToggleMobilize={onToggleMobilize}
+              onOpenTags={onOpenTags}
+              onOpenOriginal={onOpenOriginal}
+              onMarkAboveRead={onMarkAboveRead}
+              onMarkBelowRead={onMarkBelowRead}
+            />
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handlePrev}
+              disabled={!hasPrev}
+              title="Previous article (k)"
+              className="touch-icon-btn min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] disabled:opacity-30 cursor-pointer"
+            >
+              <ChevronLeft className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleNext}
+              disabled={!hasNext}
+              title="Next article (j)"
+              className="touch-icon-btn min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] disabled:opacity-30 cursor-pointer"
+            >
+              <ChevronRight className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close (Esc)"
+              className="touch-icon-btn min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer ml-0.5"
+            >
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable body */}
+        <div ref={bodyRef} className="flex-1 overflow-y-auto px-4 sm:px-8 pt-4 sm:pt-5 pb-10 sm:pb-7">
+          <div
+            key={article.id}
+            className={navDirectionRef.current === 'prev' ? 'article-pane-prev' : 'article-pane-next'}
+          >
+            <ArticleBody
+              article={article}
+              fontSize={fontSize}
+              fontFamily={fontFamily}
+              showMobilized={showMobilized}
+              mobilizing={mobilizing}
+              onToggleMobilized={onToggleMobilize}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,236 @@
+import type {
+  Article,
+  FilterMode,
+  Rule,
+  RuleActions,
+  RuleCondition,
+  SidebarSnapshot,
+  SortOrder,
+  StreamTarget,
+  Tag,
+  User,
+  UserPreferences,
+  ViewMode,
+} from '../shared/types';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const errMsg = (data as { error?: string }).error || `Request failed (${res.status})`;
+    throw new Error(errMsg);
+  }
+  return data as T;
+}
+
+export const api = {
+  // Auth
+  me: () => request<{ user: User | null }>('/api/auth/me'),
+  login: (email: string, password: string) =>
+    request<{ user: User }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  register: (email: string, username: string, password: string) =>
+    request<{ user: User }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email, username, password }),
+    }),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  updatePreferences: (patch: Partial<UserPreferences>) =>
+    request<{ preferences: UserPreferences }>('/api/auth/preferences', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  // Sidebar & Feeds
+  getSidebar: () => request<SidebarSnapshot>('/api/sidebar'),
+  subscribeFeed: (payload: { url: string; folderId?: string | null; newFolderName?: string | null; customTitle?: string | null }) =>
+    request<{ subscriptionId: string; feedId: string; title: string; newArticlesCount: number; sidebar: SidebarSnapshot }>(
+      '/api/feeds/subscribe',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  subscribeStarterPack: (urls?: string[]) =>
+    request<{ results: Array<{ title: string; ok: boolean; error?: string }>; sidebar: SidebarSnapshot }>(
+      '/api/feeds/starter-pack',
+      { method: 'POST', body: JSON.stringify({ urls }) }
+    ),
+  refreshFeed: (feedId: string) =>
+    request<{ result: { newArticlesCount: number; error?: string }; sidebar: SidebarSnapshot }>(
+      `/api/feeds/${feedId}/refresh`,
+      { method: 'POST' }
+    ),
+  refreshAll: (options?: {
+    folderId?: string | null;
+    onlyUnfetched?: boolean;
+    batchSize?: number;
+    excludeIds?: string[];
+  }) =>
+    request<{
+      refreshedCount: number;
+      refreshedFeedIds: string[];
+      remainingInScope: number;
+      remainingUnfetched: number;
+      totalNew: number;
+      errors: Array<{ title: string; error: string }>;
+      sidebar: SidebarSnapshot;
+    }>('/api/feeds/refresh-all', {
+      method: 'POST',
+      body: JSON.stringify({
+        folderId: options?.folderId || null,
+        onlyUnfetched: options?.onlyUnfetched ?? false,
+        batchSize: options?.batchSize ?? 15,
+        excludeIds: options?.excludeIds ?? [],
+      }),
+    }),
+  updateSubscription: (subId: string, patch: { customTitle?: string | null; folderId?: string | null; viewMode?: ViewMode | null }) =>
+    request<{ sidebar: SidebarSnapshot }>(`/api/subscriptions/${subId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  reorderSubscriptions: (items: Array<{ id: string; folderId: string | null; sortOrder: number }>) =>
+    request<{ sidebar: SidebarSnapshot }>('/api/subscriptions/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
+  deleteSubscription: (subId: string) =>
+    request<{ sidebar: SidebarSnapshot }>(`/api/subscriptions/${subId}`, { method: 'DELETE' }),
+
+  // Folders
+  createFolder: (name: string) =>
+    request<{ id: string; sidebar: SidebarSnapshot }>('/api/folders', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  reorderFolders: (folderIds: string[]) =>
+    request<{ sidebar: SidebarSnapshot }>('/api/folders/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ folderIds }),
+    }),
+  updateFolder: (folderId: string, patch: { name?: string; collapsed?: boolean; viewMode?: ViewMode | null }) =>
+    request<{ sidebar: SidebarSnapshot }>(`/api/folders/${folderId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteFolder: (folderId: string) =>
+    request<{ sidebar: SidebarSnapshot }>(`/api/folders/${folderId}`, { method: 'DELETE' }),
+
+  // OPML
+  importOpml: (opmlXml: string) =>
+    request<{ imported: number; fetchedNow: number; remainingUnfetched: number; sidebar: SidebarSnapshot }>('/api/opml/import', {
+      method: 'POST',
+      body: JSON.stringify({ opmlXml }),
+    }),
+
+  // Articles
+  getArticles: (params: {
+    stream: StreamTarget;
+    filter: FilterMode;
+    sort: SortOrder;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    sp.set('streamType', params.stream.type);
+    if ('id' in params.stream) sp.set('streamId', params.stream.id);
+    sp.set('filter', params.filter);
+    sp.set('sort', params.sort);
+    if (params.q) sp.set('q', params.q);
+    if (params.limit) sp.set('limit', String(params.limit));
+    if (params.offset) sp.set('offset', String(params.offset));
+    return request<{ articles: Article[]; hasMore: boolean }>(`/api/articles?${sp.toString()}`);
+  },
+  getArticleById: (articleId: string) =>
+    request<{ article: Article }>(`/api/articles/${encodeURIComponent(articleId)}`),
+  setArticleRead: (articleId: string, isRead: boolean) =>
+    request<{ ok: boolean; isRead: boolean }>(`/api/articles/${articleId}/read`, {
+      method: 'POST',
+      body: JSON.stringify({ isRead }),
+    }),
+  setArticleStarred: (articleId: string, isStarred: boolean) =>
+    request<{ ok: boolean; isStarred: boolean }>(`/api/articles/${articleId}/star`, {
+      method: 'POST',
+      body: JSON.stringify({ isStarred }),
+    }),
+  setArticleReadLater: (articleId: string, isReadLater: boolean) =>
+    request<{ ok: boolean; isReadLater: boolean }>(`/api/articles/${articleId}/read-later`, {
+      method: 'POST',
+      body: JSON.stringify({ isReadLater }),
+    }),
+  markBatchRead: (articleIds: string[], isRead = true) =>
+    request<{ ok: boolean; updated: number }>('/api/articles/mark-batch-read', {
+      method: 'POST',
+      body: JSON.stringify({ articleIds, isRead }),
+    }),
+  markAllRead: (stream: StreamTarget) =>
+    request<{ ok: boolean }>('/api/articles/mark-all-read', {
+      method: 'POST',
+      body: JSON.stringify({
+        streamType: stream.type,
+        streamId: 'id' in stream ? stream.id : undefined,
+      }),
+    }),
+  toggleArticleTag: (articleId: string, tagId: string, action: 'add' | 'remove') =>
+    request<{ tags: Array<{ id: string; name: string; color: string }> }>(`/api/articles/${articleId}/tags`, {
+      method: 'POST',
+      body: JSON.stringify({ tagId, action }),
+    }),
+  mobilizeArticle: (articleId: string, force = false) =>
+    request<{ fullContentHtml: string; cached: boolean }>(
+      `/api/articles/${articleId}/mobilize${force ? '?force=1' : ''}`,
+      { method: 'POST' }
+    ),
+
+  // Tags
+  createTag: (name: string, color?: string) =>
+    request<{ tag: Tag; sidebar: SidebarSnapshot }>('/api/tags', {
+      method: 'POST',
+      body: JSON.stringify({ name, color }),
+    }),
+  updateTag: (tagId: string, patch: { name?: string; color?: string; viewMode?: ViewMode | null }) =>
+    request<{ sidebar: SidebarSnapshot }>(`/api/tags/${tagId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteTag: (tagId: string) =>
+    request<{ sidebar: SidebarSnapshot }>(`/api/tags/${tagId}`, { method: 'DELETE' }),
+
+  // Rules
+  getRules: () => request<{ rules: Rule[] }>('/api/rules'),
+  createRule: (payload: {
+    name: string;
+    enabled?: boolean;
+    scopeType: 'all' | 'folder' | 'feed';
+    scopeId?: string | null;
+    matchMode: 'all' | 'any';
+    conditions: RuleCondition[];
+    actions: RuleActions;
+  }) =>
+    request<{ rule: Rule }>('/api/rules', { method: 'POST', body: JSON.stringify(payload) }),
+  updateRule: (
+    ruleId: string,
+    patch: Partial<{
+      name: string;
+      enabled: boolean;
+      scopeType: 'all' | 'folder' | 'feed';
+      scopeId: string | null;
+      matchMode: 'all' | 'any';
+      conditions: RuleCondition[];
+      actions: RuleActions;
+    }>
+  ) =>
+    request<{ rule: Rule }>(`/api/rules/${ruleId}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteRule: (ruleId: string) => request<{ ok: boolean }>(`/api/rules/${ruleId}`, { method: 'DELETE' }),
+  runRules: () =>
+    request<{ evaluated: number; matched: number; sidebar: SidebarSnapshot }>('/api/rules/run', {
+      method: 'POST',
+    }),
+};
