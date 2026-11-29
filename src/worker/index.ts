@@ -4,6 +4,7 @@ import { authRoutes } from './routes/auth';
 import { feedRoutes } from './routes/feeds';
 import { articleRoutes } from './routes/articles';
 import { rulesAndTagsRoutes } from './routes/rules';
+import { adminRoutes } from './routes/admin';
 import { refreshStaleFeedsForCron, runCronMaintenance } from './feeds-service';
 
 const app = new Hono<AppContext>();
@@ -16,6 +17,7 @@ api.route('/auth', authRoutes);
 api.route('/', feedRoutes);
 api.route('/articles', articleRoutes);
 api.route('/', rulesAndTagsRoutes);
+api.route('/admin', adminRoutes);
 
 app.route('/', api);
 

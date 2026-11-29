@@ -16,6 +16,7 @@ function makeUser(plan: User['plan']): User {
     id: 'u1',
     email: 'test@example.com',
     username: 'Test',
+    isAdmin: false,
     plan,
     planStatus: 'active',
     planExpiresAt: null,

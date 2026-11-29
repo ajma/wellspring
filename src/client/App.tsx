@@ -15,9 +15,10 @@ import {
 import { VIEW_LABELS } from '../shared/shortcuts';
 import { api } from './api';
 import { openUrlInNewTab } from './utils/format';
-import { buildReaderUrl, isPricingPath, parseReaderUrl } from './utils/router';
+import { buildReaderUrl, isAdminPath, isPricingPath, parseReaderUrl } from './utils/router';
 import { AuthScreen } from './components/AuthScreen';
 import { PricingPage } from './components/PricingPage';
+import { AdminPage } from './components/AdminPage';
 import { Sidebar, buildSidebarNavItems, streamKey } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { DashboardView } from './components/DashboardView';
@@ -55,6 +56,9 @@ export const App: React.FC = () => {
   const [devPlanSwitchEnabled, setDevPlanSwitchEnabled] = useState(false);
   const [showPricing, setShowPricing] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isPricingPath(window.location.pathname) : false
+  );
+  const [showAdmin, setShowAdmin] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isAdminPath(window.location.pathname) : false
   );
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
@@ -388,6 +392,7 @@ export const App: React.FC = () => {
 
   const openPricingPage = useCallback(() => {
     setMobileSidebarOpen(false);
+    setShowAdmin(false);
     setShowPricing(true);
     if (!isPricingPath(window.location.pathname)) {
       window.history.pushState(null, '', '/pricing');
@@ -395,16 +400,28 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0 });
   }, []);
 
+  const openAdminPage = useCallback(() => {
+    setMobileSidebarOpen(false);
+    setShowPricing(false);
+    setShowAdmin(true);
+    if (!isAdminPath(window.location.pathname)) {
+      window.history.pushState(null, '', '/admin');
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
   const closePricingToAuth = useCallback((mode: 'login' | 'register') => {
     setAuthInitialMode(mode);
     setShowPricing(false);
-    if (isPricingPath(window.location.pathname)) {
+    setShowAdmin(false);
+    if (isPricingPath(window.location.pathname) || isAdminPath(window.location.pathname)) {
       window.history.pushState(null, '', '/');
     }
   }, []);
 
-  const closePricingToReader = useCallback(() => {
+  const closeStandaloneToReader = useCallback(() => {
     setShowPricing(false);
+    setShowAdmin(false);
     const readerUrl = buildReaderUrl({
       stream: activeStreamRef.current,
       articleId: null,
@@ -413,7 +430,7 @@ export const App: React.FC = () => {
       sort: preferencesRef.current.sortOrder,
       q: debouncedQueryRef.current,
     });
-    if (isPricingPath(window.location.pathname)) {
+    if (isPricingPath(window.location.pathname) || isAdminPath(window.location.pathname)) {
       window.history.pushState(null, '', readerUrl);
     }
   }, []);
@@ -421,12 +438,20 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onPopState = () => {
       if (isPricingPath(window.location.pathname)) {
+        setShowAdmin(false);
         setShowPricing(true);
+        setMobileSidebarOpen(false);
+        return;
+      }
+      if (isAdminPath(window.location.pathname)) {
+        setShowPricing(false);
+        setShowAdmin(true);
         setMobileSidebarOpen(false);
         return;
       }
 
       setShowPricing(false);
+      setShowAdmin(false);
       if (!user) return;
 
       const parsed = parseReaderUrl(window.location.pathname, window.location.search);
@@ -935,7 +960,7 @@ export const App: React.FC = () => {
 
   // Sync reader state -> browser URL (pushState on navigation, replaceState on initial normalization & search typing)
   useEffect(() => {
-    if (showPricing) return;
+    if (showPricing || showAdmin) return;
     if (!user || !sidebarLoaded || loadingArticles) return;
     if (pendingArticleIdRef.current !== null) return;
     if (isApplyingPopstateRef.current) {
@@ -966,6 +991,7 @@ export const App: React.FC = () => {
     hasNormalizedUrlRef.current = true;
   }, [
     showPricing,
+    showAdmin,
     user,
     sidebarLoaded,
     loadingArticles,
@@ -979,6 +1005,10 @@ export const App: React.FC = () => {
 
   // Keep document <title> in sync with active article & stream
   useEffect(() => {
+    if (showAdmin) {
+      document.title = 'Admin · Wellspring';
+      return;
+    }
     if (showPricing) {
       document.title = 'Pricing · Wellspring Reader';
       return;
@@ -993,7 +1023,7 @@ export const App: React.FC = () => {
     } else {
       document.title = `${streamTitle} · Wellspring`;
     }
-  }, [showPricing, user, openArticleId, articles, streamTitle]);
+  }, [showAdmin, showPricing, user, openArticleId, articles, streamTitle]);
 
   const hasBlockingModal = Boolean(
     quickAccessScope ||
@@ -1006,7 +1036,7 @@ export const App: React.FC = () => {
 
   // Full keyboard shortcut wiring
   useKeyboardShortcuts({
-    enabled: Boolean(user) && !showPricing,
+    enabled: Boolean(user) && !showPricing && !showAdmin,
     hasModalOpen: hasBlockingModal,
     hasArticleOverlayOpen: overlayOpen,
     onChordChange: setActiveChord,
@@ -1240,7 +1270,7 @@ export const App: React.FC = () => {
       <>
         <PricingPage
           user={user}
-          onBackToReader={closePricingToReader}
+          onBackToReader={closeStandaloneToReader}
           onGoToAuth={closePricingToAuth}
           onSelectPlan={(plan) => {
             if (!user) {
@@ -1248,7 +1278,7 @@ export const App: React.FC = () => {
               return;
             }
             if (plan === user.plan) {
-              closePricingToReader();
+              closeStandaloneToReader();
               return;
             }
             if (devPlanSwitchEnabled) {
@@ -1286,6 +1316,24 @@ export const App: React.FC = () => {
           setPreferences(u.preferences);
         }}
       />
+    );
+  }
+
+  if (showAdmin) {
+    return (
+      <>
+        <AdminPage
+          user={user}
+          onBackToReader={closeStandaloneToReader}
+          onSelfUserUpdated={async () => {
+            const res = await api.me();
+            if (res.user) setUser(res.user);
+            await Promise.all([refreshSidebar(), loadArticles(null, false)]);
+          }}
+          onToast={pushToast}
+        />
+        <ToastStack toasts={toasts} activeChord={null} />
+      </>
     );
   }
 
@@ -1466,6 +1514,7 @@ export const App: React.FC = () => {
       setShowShortcuts(true);
     },
     onOpenPricing: openPricingPage,
+    onOpenAdmin: openAdminPage,
     onLogout: async () => {
       setMobileSidebarOpen(false);
       await api.logout();

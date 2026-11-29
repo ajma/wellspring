@@ -123,6 +123,16 @@ export async function destroySession(c: Context<AppContext>): Promise<void> {
   deleteCookie(c, SESSION_COOKIE, { path: '/' });
 }
 
+export function isEmailInAdminAllowlist(email: string, allowlist: string | undefined): boolean {
+  if (!allowlist) return false;
+  const normalized = email.trim().toLowerCase();
+  return allowlist
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(normalized);
+}
+
 export async function getSessionUser(c: Context<AppContext>): Promise<{ user: User; sessionId: string } | null> {
   const rawToken = getCookie(c, SESSION_COOKIE);
   if (!rawToken) return null;
@@ -131,7 +141,7 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
   const now = Date.now();
 
   const row = await c.env.DB.prepare(
-    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.plan, u.plan_status, u.plan_expires_at, u.preferences_json, u.created_at
+    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.is_admin, u.plan, u.plan_status, u.plan_expires_at, u.preferences_json, u.created_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.expires_at > ?`
@@ -143,6 +153,7 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
       id: string;
       email: string;
       username: string;
+      is_admin: number;
       plan: string;
       plan_status: string;
       plan_expires_at: number | null;
@@ -158,6 +169,7 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
       id: row.id,
       email: row.email,
       username: row.username,
+      isAdmin: Boolean(row.is_admin) || isEmailInAdminAllowlist(row.email, c.env.ADMIN_EMAILS),
       plan: resolveEffectivePlan(row.plan, row.plan_status, row.plan_expires_at, now),
       planStatus: normalizePlanStatus(row.plan_status),
       planExpiresAt: row.plan_expires_at,
@@ -171,6 +183,19 @@ export async function requireAuth(c: Context<AppContext>, next: Next): Promise<R
   const session = await getSessionUser(c);
   if (!session) {
     return c.json({ error: 'Authentication required' }, 401);
+  }
+  c.set('user', session.user);
+  c.set('sessionId', session.sessionId);
+  await next();
+}
+
+export async function requireAdmin(c: Context<AppContext>, next: Next): Promise<Response | void> {
+  const session = await getSessionUser(c);
+  if (!session) {
+    return c.json({ error: 'Authentication required' }, 401);
+  }
+  if (!session.user.isAdmin) {
+    return c.json({ error: 'Admin access required' }, 403);
   }
   c.set('user', session.user);
   c.set('sessionId', session.sessionId);

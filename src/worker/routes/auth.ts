@@ -6,6 +6,7 @@ import {
   generateId,
   getSessionUser,
   hashPassword,
+  isEmailInAdminAllowlist,
   parsePreferences,
   requireAuth,
   verifyPassword,
@@ -49,11 +50,13 @@ authRoutes.post('/register', async (c) => {
   const now = Date.now();
   const preferencesJson = JSON.stringify(DEFAULT_PREFERENCES);
 
+  const isAdmin = isEmailInAdminAllowlist(email, c.env.ADMIN_EMAILS);
+
   await c.env.DB.prepare(
-    `INSERT INTO users (id, email, username, password_hash, password_salt, preferences_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO users (id, email, username, password_hash, password_salt, is_admin, preferences_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   )
-    .bind(id, email, username, hash, salt, preferencesJson, now)
+    .bind(id, email, username, hash, salt, isAdmin ? 1 : 0, preferencesJson, now)
     .run();
 
   await createSession(c, id);
@@ -64,6 +67,7 @@ authRoutes.post('/register', async (c) => {
         id,
         email,
         username,
+        isAdmin,
         plan: 'free' as PlanTier,
         planStatus: 'active' as const,
         planExpiresAt: null,
@@ -86,7 +90,7 @@ authRoutes.post('/login', async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    'SELECT id, email, username, password_hash, password_salt, plan, plan_status, plan_expires_at, preferences_json, created_at FROM users WHERE email = ?'
+    'SELECT id, email, username, password_hash, password_salt, is_admin, plan, plan_status, plan_expires_at, preferences_json, created_at FROM users WHERE email = ?'
   )
     .bind(email)
     .first<{
@@ -95,6 +99,7 @@ authRoutes.post('/login', async (c) => {
       username: string;
       password_hash: string;
       password_salt: string;
+      is_admin: number;
       plan: string;
       plan_status: string;
       plan_expires_at: number | null;
@@ -118,6 +123,7 @@ authRoutes.post('/login', async (c) => {
       id: row.id,
       email: row.email,
       username: row.username,
+      isAdmin: Boolean(row.is_admin) || isEmailInAdminAllowlist(row.email, c.env.ADMIN_EMAILS),
       plan: resolveEffectivePlan(row.plan, row.plan_status, row.plan_expires_at),
       planStatus: normalizePlanStatus(row.plan_status),
       planExpiresAt: row.plan_expires_at,

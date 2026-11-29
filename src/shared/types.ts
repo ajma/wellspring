@@ -52,6 +52,7 @@ export interface User {
   id: string;
   email: string;
   username: string;
+  isAdmin: boolean;
   plan: PlanTier;
   planStatus: PlanStatus;
   planExpiresAt: number | null;

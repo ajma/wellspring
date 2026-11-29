@@ -1,3 +1,4 @@
+import type { AdminOverview, AdminUserRow } from '../shared/admin';
 import type {
   Article,
   FilterMode,
@@ -299,4 +300,38 @@ export const api = {
     request<{ evaluated: number; matched: number; sidebar: SidebarSnapshot }>('/api/rules/run', {
       method: 'POST',
     }),
+
+  // Admin
+  getAdminOverview: () => request<AdminOverview>('/api/admin/overview'),
+  getAdminUsers: (params?: { q?: string; plan?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set('q', params.q);
+    if (params?.plan) sp.set('plan', params.plan);
+    const qs = sp.toString();
+    return request<{ users: AdminUserRow[] }>(`/api/admin/users${qs ? `?${qs}` : ''}`);
+  },
+  updateAdminUser: (
+    userId: string,
+    patch: { plan?: PlanTier; planStatus?: PlanStatus; isAdmin?: boolean }
+  ) =>
+    request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  revokeAdminUserSessions: (userId: string) =>
+    request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}/revoke-sessions`, {
+      method: 'POST',
+    }),
+  deleteAdminUser: (userId: string) =>
+    request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    }),
+  adminRefreshFeed: (feedId: string) =>
+    request<{ result: { feedId: string; title: string; newArticlesCount: number; error?: string } }>(
+      `/api/admin/feeds/${encodeURIComponent(feedId)}/refresh`,
+      { method: 'POST' }
+    ),
+  adminRunCron: () => request<{ ok: boolean }>('/api/admin/maintenance/cron', { method: 'POST' }),
+  adminPruneSessions: () =>
+    request<{ ok: boolean }>('/api/admin/maintenance/sessions', { method: 'POST' }),
 };

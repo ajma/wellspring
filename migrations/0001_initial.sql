@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   plan TEXT NOT NULL DEFAULT 'free',
   plan_status TEXT NOT NULL DEFAULT 'active',
   plan_expires_at INTEGER,
+  is_admin INTEGER NOT NULL DEFAULT 0,
   stripe_customer_id TEXT,
   stripe_subscription_id TEXT,
   preferences_json TEXT NOT NULL DEFAULT '{}',

@@ -18,6 +18,7 @@ import {
   FolderPlus,
   Search,
   GripVertical,
+  Shield,
   X,
 } from 'lucide-react';
 import type { FilterMode, SidebarSnapshot, StreamTarget, Subscription, User } from '../../shared/types';
@@ -151,6 +152,7 @@ interface SidebarProps {
   onOpenPreferences: () => void;
   onOpenShortcuts: () => void;
   onOpenPricing: () => void;
+  onOpenAdmin: () => void;
   onLogout: () => void;
   isMobileDrawer?: boolean;
   onCloseMobileDrawer?: () => void;
@@ -177,6 +179,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenPreferences,
   onOpenShortcuts,
   onOpenPricing,
+  onOpenAdmin,
   onLogout,
   isMobileDrawer = false,
   onCloseMobileDrawer,
@@ -1031,6 +1034,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {user.username}
           </span>
           <div className="flex items-center gap-1 shrink-0">
+            {user.isAdmin && (
+              <a
+                href="/admin"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenAdmin();
+                }}
+                className="touch-icon-btn p-2 md:p-1.5 rounded hover:bg-[var(--bg-hover)] transition-colors"
+                style={{ color: 'var(--accent)' }}
+                title="Admin dashboard"
+              >
+                <Shield className="w-[18px] h-[18px] md:w-4 md:h-4" />
+              </a>
+            )}
             <a
               href="/pricing"
               onClick={(e) => {

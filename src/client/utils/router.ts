@@ -18,6 +18,10 @@ export function isPricingPath(pathname: string): boolean {
   return (pathname.replace(/\/+$/, '') || '/') === '/pricing';
 }
 
+export function isAdminPath(pathname: string): boolean {
+  return (pathname.replace(/\/+$/, '') || '/') === '/admin';
+}
+
 export function parseReaderUrl(pathname: string, search: string): ParsedReaderUrl {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
   const segments = cleanPath === '/' ? [] : cleanPath.slice(1).split('/').map((s) => decodeURIComponent(s));
