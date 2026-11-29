@@ -277,6 +277,28 @@ kbd {
   }
 }
 
+@keyframes wellspring-swipe-next {
+  from {
+    opacity: 0;
+    transform: translateX(26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes wellspring-swipe-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 @keyframes wellspring-backdrop-enter {
   from {
     opacity: 0;
@@ -337,6 +359,14 @@ kbd {
   animation: wellspring-pane-prev 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.article-swipe-next {
+  animation: wellspring-swipe-next 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.article-swipe-prev {
+  animation: wellspring-swipe-prev 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .modal-backdrop-enter {
   animation: wellspring-backdrop-enter 160ms ease-out both;
 }
@@ -368,6 +398,8 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   .article-pane-next,
   .article-pane-prev,
+  .article-swipe-next,
+  .article-swipe-prev,
   .modal-backdrop-enter,
   .modal-panel-enter,
   .toast-enter {

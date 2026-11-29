@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { Article, FontFamily } from '../../shared/types';
+import { useHorizontalSwipe } from '../hooks/useHorizontalSwipe';
 import { ArticleActionsBar } from './ArticleActionsBar';
 import { ArticleBody } from './ArticleBody';
 
@@ -49,7 +50,9 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
 }) => {
   const localRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = scrollContainerRef ?? localRef;
+  const swipeContentRef = useRef<HTMLDivElement | null>(null);
   const navDirectionRef = useRef<'next' | 'prev'>('next');
+  const navViaSwipeRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (bodyRef.current) {
@@ -57,15 +60,32 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
     }
   }, [article.id, bodyRef]);
 
-  const handlePrev = () => {
-    navDirectionRef.current = 'prev';
-    onPrev();
-  };
+  const handlePrev = useCallback(
+    (viaSwipe = false) => {
+      navDirectionRef.current = 'prev';
+      navViaSwipeRef.current = viaSwipe;
+      onPrev();
+    },
+    [onPrev]
+  );
 
-  const handleNext = () => {
-    navDirectionRef.current = 'next';
-    onNext();
-  };
+  const handleNext = useCallback(
+    (viaSwipe = false) => {
+      navDirectionRef.current = 'next';
+      navViaSwipeRef.current = viaSwipe;
+      onNext();
+    },
+    [onNext]
+  );
+
+  const swipeIndicator = useHorizontalSwipe({
+    containerRef: bodyRef,
+    contentRef: swipeContentRef,
+    hasPrev,
+    hasNext,
+    onPrev: () => handlePrev(true),
+    onNext: () => handleNext(true),
+  });
 
   return (
     <div
@@ -105,7 +125,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={handlePrev}
+              onClick={() => handlePrev(false)}
               disabled={!hasPrev}
               title="Previous article (k)"
               className="touch-icon-btn min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] disabled:opacity-30 cursor-pointer"
@@ -114,7 +134,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={handleNext}
+              onClick={() => handleNext(false)}
               disabled={!hasNext}
               title="Next article (j)"
               className="touch-icon-btn min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] disabled:opacity-30 cursor-pointer"
@@ -132,20 +152,59 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
           </div>
         </div>
 
-        {/* Scrollable body */}
-        <div ref={bodyRef} className="flex-1 overflow-y-auto px-4 sm:px-8 pt-4 sm:pt-5 pb-10 sm:pb-7">
-          <div
-            key={article.id}
-            className={navDirectionRef.current === 'prev' ? 'article-pane-prev' : 'article-pane-next'}
-          >
-            <ArticleBody
-              article={article}
-              fontSize={fontSize}
-              fontFamily={fontFamily}
-              showMobilized={showMobilized}
-              mobilizing={mobilizing}
-              onToggleMobilized={onToggleMobilize}
-            />
+        {/* Scrollable body (supports horizontal touch swipe for prev/next) */}
+        <div
+          ref={bodyRef}
+          className="relative flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-8 pt-4 sm:pt-5 pb-10 sm:pb-7"
+          style={{ touchAction: 'pan-y' }}
+        >
+          {swipeIndicator.direction && (
+            <div
+              className={`fixed top-1/2 -translate-y-1/2 z-50 pointer-events-none px-2.5 py-1.5 rounded-full border text-xs font-medium inline-flex items-center gap-1 shadow-md transition-colors ${
+                swipeIndicator.direction === 'prev' ? 'left-3' : 'right-3'
+              }`}
+              style={{
+                backgroundColor: swipeIndicator.ready ? 'var(--accent)' : 'var(--bg-surface)',
+                borderColor: swipeIndicator.ready ? 'var(--accent)' : 'var(--border-strong)',
+                color: swipeIndicator.ready ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              {swipeIndicator.direction === 'prev' ? (
+                <>
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </>
+              ) : (
+                <>
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </>
+              )}
+            </div>
+          )}
+
+          <div ref={swipeContentRef}>
+            <div
+              key={article.id}
+              className={
+                navViaSwipeRef.current
+                  ? navDirectionRef.current === 'prev'
+                    ? 'article-swipe-prev'
+                    : 'article-swipe-next'
+                  : navDirectionRef.current === 'prev'
+                    ? 'article-pane-prev'
+                    : 'article-pane-next'
+              }
+            >
+              <ArticleBody
+                article={article}
+                fontSize={fontSize}
+                fontFamily={fontFamily}
+                showMobilized={showMobilized}
+                mobilizing={mobilizing}
+                onToggleMobilized={onToggleMobilize}
+              />
+            </div>
           </div>
         </div>
       </div>
