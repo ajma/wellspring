@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Star, Bookmark, CheckCircle2, Circle, ExternalLink } from 'lucide-react';
+import { canMarkArticleUnread } from '../../../shared/types';
 import type { ArticleViewCommonProps } from './ListView';
 import { formatRelativeTime } from '../../utils/format';
 import { smoothScrollToElement } from '../../utils/scroll';
@@ -100,9 +101,18 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
                 >
                   <button
                     type="button"
+                    disabled={article.isRead && !canMarkArticleUnread(article)}
                     onClick={() => onToggleRead(article)}
-                    title="Toggle read (m)"
-                    className="touch-icon-btn p-2 sm:p-1.5 rounded-md text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+                    title={
+                      article.isRead && !canMarkArticleUnread(article)
+                        ? 'Read articles 30 days or older cannot be marked unread'
+                        : 'Toggle read (m)'
+                    }
+                    className={`touch-icon-btn p-2 sm:p-1.5 rounded-md text-xs ${
+                      article.isRead && !canMarkArticleUnread(article)
+                        ? 'opacity-40 cursor-not-allowed'
+                        : 'hover:bg-[var(--bg-hover)] cursor-pointer'
+                    }`}
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {article.isRead ? <Circle className="w-[18px] h-[18px] sm:w-4 sm:h-4" /> : <CheckCircle2 className="w-[18px] h-[18px] sm:w-4 sm:h-4" style={{ color: 'var(--accent)' }} />}

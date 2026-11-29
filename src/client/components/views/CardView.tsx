@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Star, Bookmark, CheckCircle2, Circle } from 'lucide-react';
+import { canMarkArticleUnread } from '../../../shared/types';
 import type { ArticleViewCommonProps } from './ListView';
 import { formatRelativeTime, getDomain } from '../../utils/format';
 import { smoothScrollToElement } from '../../utils/scroll';
@@ -140,9 +141,18 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
+                      disabled={article.isRead && !canMarkArticleUnread(article)}
                       onClick={() => onToggleRead(article)}
-                      title="Toggle read (m)"
-                      className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                      title={
+                        article.isRead && !canMarkArticleUnread(article)
+                          ? 'Read articles 30 days or older cannot be marked unread'
+                          : 'Toggle read (m)'
+                      }
+                      className={`touch-icon-btn p-2 sm:p-1.5 rounded-md ${
+                        article.isRead && !canMarkArticleUnread(article)
+                          ? 'opacity-40 cursor-not-allowed'
+                          : 'hover:bg-[var(--bg-hover)] cursor-pointer'
+                      }`}
                       style={{ color: 'var(--text-muted)' }}
                     >
                       {article.isRead ? (

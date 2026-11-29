@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Inbox } from 'lucide-react';
 import {
   DEFAULT_PREFERENCES,
+  canMarkArticleUnread,
   type Article,
   type FilterMode,
   type SidebarSnapshot,
@@ -509,17 +510,22 @@ export const App: React.FC = () => {
   const setArticleReadState = useCallback(
     async (article: Article, nextRead: boolean, silent = false) => {
       if (article.isRead === nextRead) return;
+      if (!nextRead && !canMarkArticleUnread(article)) {
+        if (!silent) pushToast('Articles 30 days or older cannot be marked unread');
+        return;
+      }
       setArticles((prev) => prev.map((a) => (a.id === article.id ? { ...a, isRead: nextRead } : a)));
       adjustUnreadCounts(article, nextRead ? -1 : 1);
       if (!silent) pushToast(nextRead ? 'Marked read' : 'Marked unread');
       try {
         await api.setArticleRead(article.id, nextRead);
-      } catch {
+      } catch (err) {
         // Revert on error
         setArticles((prev) =>
           prev.map((a) => (a.id === article.id ? { ...a, isRead: !nextRead } : a))
         );
         adjustUnreadCounts(article, nextRead ? 1 : -1);
+        if (!silent && err instanceof Error) pushToast(err.message);
       }
     },
     [adjustUnreadCounts, pushToast]

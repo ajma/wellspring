@@ -1,6 +1,6 @@
 import React from 'react';
 import { Rss, Star, Bookmark, CheckCircle2, Circle, Inbox, Plus, Clock, ArrowRight } from 'lucide-react';
-import type { Article, SidebarSnapshot, StreamTarget } from '../../shared/types';
+import { canMarkArticleUnread, type Article, type SidebarSnapshot, type StreamTarget } from '../../shared/types';
 import { formatRelativeTime } from '../utils/format';
 
 interface DashboardViewProps {
@@ -223,9 +223,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               >
                 <button
                   type="button"
+                  disabled={article.isRead && !canMarkArticleUnread(article)}
                   onClick={() => onToggleRead(article)}
-                  title={article.isRead ? 'Mark unread (m)' : 'Mark read (m)'}
-                  className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                  title={
+                    article.isRead && !canMarkArticleUnread(article)
+                      ? 'Read articles 30 days or older cannot be marked unread'
+                      : article.isRead
+                        ? 'Mark unread (m)'
+                        : 'Mark read (m)'
+                  }
+                  className={`touch-icon-btn p-2 sm:p-1.5 rounded-md ${
+                    article.isRead && !canMarkArticleUnread(article)
+                      ? 'opacity-40 cursor-not-allowed'
+                      : 'hover:bg-[var(--bg-hover)] cursor-pointer'
+                  }`}
                   style={{ color: article.isRead ? 'var(--text-muted)' : 'var(--accent)' }}
                 >
                   {article.isRead ? <Circle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}

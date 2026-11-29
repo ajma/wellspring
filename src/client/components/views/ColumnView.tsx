@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Star, Bookmark, CheckCircle2, Circle, BookOpen } from 'lucide-react';
+import { canMarkArticleUnread } from '../../../shared/types';
 import type { ArticleViewCommonProps } from './ListView';
 import { formatRelativeTime } from '../../utils/format';
 import { smoothScrollToElement } from '../../utils/scroll';
@@ -177,12 +178,23 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
                 <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                   <button
                     type="button"
+                    disabled={article.isRead && !canMarkArticleUnread(article)}
                     onClick={(e) => {
                       e.stopPropagation();
                       onToggleRead(article);
                     }}
-                    title={article.isRead ? 'Mark unread (m)' : 'Mark read (m)'}
-                    className="touch-icon-btn p-1.5 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                    title={
+                      article.isRead && !canMarkArticleUnread(article)
+                        ? 'Read articles 30 days or older cannot be marked unread'
+                        : article.isRead
+                          ? 'Mark unread (m)'
+                          : 'Mark read (m)'
+                    }
+                    className={`touch-icon-btn p-1.5 md:p-1 rounded-md ${
+                      article.isRead && !canMarkArticleUnread(article)
+                        ? 'opacity-40 cursor-not-allowed'
+                        : 'hover:bg-[var(--bg-hover)] cursor-pointer'
+                    }`}
                     style={{ color: article.isRead ? 'var(--text-muted)' : 'var(--accent)' }}
                   >
                     {article.isRead ? <Circle className="w-4 h-4 md:w-3.5 md:h-3.5" /> : <CheckCircle2 className="w-4 h-4 md:w-3.5 md:h-3.5" />}

@@ -3,7 +3,7 @@ import type { AppContext } from '../env';
 import { requireAuth } from '../auth';
 import { fetchAndMobilizeUrl } from '../mobilizer';
 import { buildFtsQuery } from '../search';
-import type { Article } from '../../shared/types';
+import { MARK_UNREAD_MAX_AGE_MS, type Article } from '../../shared/types';
 
 export const articleRoutes = new Hono<AppContext>();
 
@@ -283,6 +283,26 @@ articleRoutes.post('/:id/read', async (c) => {
   const isRead = body.isRead !== false ? 1 : 0;
   const now = Date.now();
 
+  if (isRead === 0) {
+    const existing = await c.env.DB.prepare(
+      `SELECT a.published_at, ${EFFECTIVE_IS_READ_SQL} AS is_read
+       FROM articles a
+       LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+       LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+       WHERE a.id = ?`
+    )
+      .bind(user.id, user.id, articleId)
+      .first<{ published_at: number; is_read: number }>();
+
+    if (!existing) {
+      return c.json({ error: 'Article not found' }, 404);
+    }
+
+    if (Boolean(existing.is_read) && now - existing.published_at >= MARK_UNREAD_MAX_AGE_MS) {
+      return c.json({ error: 'Articles 30 days or older cannot be marked unread.' }, 400);
+    }
+  }
+
   await c.env.DB.prepare(
     `INSERT INTO user_articles (user_id, article_id, is_read, read_at)
      VALUES (?, ?, ?, ?)
@@ -369,7 +389,31 @@ articleRoutes.post('/mark-batch-read', async (c) => {
   const isRead = body.isRead !== false ? 1 : 0;
   const now = Date.now();
 
-  const stmts = ids.map((articleId) =>
+  let targetIds = ids;
+  if (isRead === 0) {
+    const minPublishedAt = now - MARK_UNREAD_MAX_AGE_MS;
+    const allowed: string[] = [];
+    // Chunk IN clauses cleanly to stay under D1's bind parameter limit
+    for (let i = 0; i < ids.length; i += 80) {
+      const chunk = ids.slice(i, i + 80);
+      const placeholders = chunk.map(() => '?').join(',');
+      const { results } = await c.env.DB.prepare(
+        `SELECT a.id
+         FROM articles a
+         LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+         LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+         WHERE a.id IN (${placeholders})
+           AND (${EFFECTIVE_IS_READ_SQL} = 0 OR a.published_at > ?)`
+      )
+        .bind(user.id, user.id, ...chunk, minPublishedAt)
+        .all<{ id: string }>();
+      for (const r of results ?? []) allowed.push(r.id);
+    }
+    targetIds = allowed;
+    if (targetIds.length === 0) return c.json({ ok: true, updated: 0 });
+  }
+
+  const stmts = targetIds.map((articleId) =>
     c.env.DB.prepare(
       `INSERT INTO user_articles (user_id, article_id, is_read, read_at)
        VALUES (?, ?, ?, ?)
@@ -383,7 +427,7 @@ articleRoutes.post('/mark-batch-read', async (c) => {
     await c.env.DB.batch(stmts.slice(i, i + 80));
   }
 
-  return c.json({ ok: true, updated: ids.length });
+  return c.json({ ok: true, updated: targetIds.length });
 });
 
 articleRoutes.post('/mark-all-read', async (c) => {

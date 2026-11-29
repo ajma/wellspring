@@ -10,7 +10,7 @@ import {
   ArrowUpToLine,
   ArrowDownToLine,
 } from 'lucide-react';
-import type { Article } from '../../shared/types';
+import { canMarkArticleUnread, type Article } from '../../shared/types';
 
 interface ArticleActionsBarProps {
   article: Article;
@@ -42,6 +42,8 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
   const btnClass =
     'touch-action-btn inline-flex items-center gap-1.5 sm:gap-1 px-2.5 sm:px-2 py-2 sm:py-1 rounded-md sm:rounded text-xs font-medium leading-none shrink-0 whitespace-nowrap transition-colors cursor-pointer hover:bg-[var(--bg-hover)]';
 
+  const unreadLocked = article.isRead && !canMarkArticleUnread(article);
+
   return (
     <div
       className="flex items-center gap-1 sm:gap-0.5 text-xs overflow-x-auto no-scrollbar sm:flex-wrap"
@@ -72,15 +74,20 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
       <button
         type="button"
         onClick={onToggleRead}
-        title="Toggle read/unread (m)"
-        className={btnClass}
+        disabled={unreadLocked}
+        title={
+          unreadLocked
+            ? 'Read articles 30 days or older cannot be marked unread'
+            : 'Toggle read/unread (m)'
+        }
+        className={`${btnClass} ${unreadLocked ? 'opacity-45 !cursor-not-allowed hover:!bg-transparent' : ''}`}
       >
         {article.isRead ? (
           <Circle className="w-3.5 h-3.5" />
         ) : (
           <CheckCircle2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
         )}
-        <span>{article.isRead ? 'Keep unread' : 'Mark read'}</span>
+        <span>{article.isRead ? (unreadLocked ? 'Read' : 'Keep unread') : 'Mark read'}</span>
       </button>
 
       <button

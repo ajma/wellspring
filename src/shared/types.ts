@@ -97,6 +97,19 @@ export interface Article {
   tags: Array<{ id: string; name: string; color: string }>;
 }
 
+export const MARK_UNREAD_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+/**
+ * Once an article is read, it can only be marked unread again if it is younger than 30 days.
+ */
+export function canMarkArticleUnread(
+  article: Pick<Article, 'isRead' | 'publishedAt'>,
+  now = Date.now()
+): boolean {
+  if (!article.isRead) return true;
+  return now - article.publishedAt < MARK_UNREAD_MAX_AGE_MS;
+}
+
 export type StreamTarget =
   | { type: 'dashboard' }
   | { type: 'all' }

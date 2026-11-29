@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Star, Bookmark, CheckCircle2, Circle, ExternalLink } from 'lucide-react';
-import type { Article, FontFamily, ListDensity } from '../../../shared/types';
+import { canMarkArticleUnread, type Article, type FontFamily, type ListDensity } from '../../../shared/types';
 import { formatRelativeTime } from '../../utils/format';
 import { smoothScrollToElement } from '../../utils/scroll';
 import { ArticleActionsBar } from '../ArticleActionsBar';
@@ -294,9 +294,20 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                 >
                   <button
                     type="button"
+                    disabled={article.isRead && !canMarkArticleUnread(article)}
                     onClick={() => onToggleRead(article)}
-                    title={article.isRead ? 'Mark unread (m)' : 'Mark read (m)'}
-                    className="touch-icon-btn min-w-10 min-h-10 p-2 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                    title={
+                      article.isRead && !canMarkArticleUnread(article)
+                        ? 'Read articles 30 days or older cannot be marked unread'
+                        : article.isRead
+                          ? 'Mark unread (m)'
+                          : 'Mark read (m)'
+                    }
+                    className={`touch-icon-btn min-w-10 min-h-10 p-2 rounded-md ${
+                      article.isRead && !canMarkArticleUnread(article)
+                        ? 'opacity-40 cursor-not-allowed'
+                        : 'hover:bg-[var(--bg-hover)] cursor-pointer'
+                    }`}
                     style={{ color: article.isRead ? 'var(--text-muted)' : 'var(--accent)' }}
                   >
                     {article.isRead ? <Circle className="w-[18px] h-[18px]" /> : <CheckCircle2 className="w-[18px] h-[18px]" />}
@@ -335,12 +346,23 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
               <div className="hidden sm:flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={article.isRead && !canMarkArticleUnread(article)}
                   onClick={(e) => {
                     e.stopPropagation();
                     onToggleRead(article);
                   }}
-                  title={article.isRead ? 'Mark unread (m)' : 'Mark read (m)'}
-                  className="shrink-0 p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer transition-transform duration-150 active:scale-90"
+                  title={
+                    article.isRead && !canMarkArticleUnread(article)
+                      ? 'Read articles 30 days or older cannot be marked unread'
+                      : article.isRead
+                        ? 'Mark unread (m)'
+                        : 'Mark read (m)'
+                  }
+                  className={`shrink-0 p-0.5 rounded transition-transform duration-150 ${
+                    article.isRead && !canMarkArticleUnread(article)
+                      ? 'opacity-35 cursor-not-allowed'
+                      : 'hover:bg-[var(--bg-hover)] cursor-pointer active:scale-90'
+                  }`}
                   style={{ color: article.isRead ? 'var(--text-muted)' : 'var(--accent)' }}
                 >
                   {article.isRead ? <Circle className="w-3.5 h-3.5 opacity-60" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
