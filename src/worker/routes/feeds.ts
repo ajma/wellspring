@@ -108,7 +108,7 @@ export async function getSidebarSnapshot(
     db
       .prepare(
         `SELECT
-           s.id, s.feed_id, s.folder_id, s.custom_title, s.view_mode, s.sort_order,
+           s.id, s.feed_id, s.folder_id, s.custom_title, s.view_mode, s.sort_order, s.always_mobilize,
            f.title AS feed_title, f.url, f.site_url, f.description, f.icon_url,
            f.last_fetched_at, f.last_error
          FROM subscriptions s
@@ -124,6 +124,7 @@ export async function getSidebarSnapshot(
         custom_title: string | null;
         view_mode: string | null;
         sort_order: number;
+        always_mobilize: number;
         feed_title: string;
         url: string;
         site_url: string | null;
@@ -202,6 +203,7 @@ export async function getSidebarSnapshot(
       iconUrl: r.icon_url,
       viewMode: (r.view_mode as ViewMode | null) || null,
       sortOrder: Number(r.sort_order || 0),
+      alwaysMobilize: Boolean(r.always_mobilize),
       lastFetchedAt: r.last_fetched_at,
       lastError: r.last_error,
       unreadCount,
@@ -565,8 +567,21 @@ feedRoutes.patch('/subscriptions/:id', async (c) => {
   const user = c.get('user');
   const subId = c.req.param('id');
   const body = await c.req
-    .json<{ customTitle?: string | null; folderId?: string | null; viewMode?: ViewMode | null }>()
-    .catch(() => ({} as { customTitle?: string | null; folderId?: string | null; viewMode?: ViewMode | null }));
+    .json<{
+      customTitle?: string | null;
+      folderId?: string | null;
+      viewMode?: ViewMode | null;
+      alwaysMobilize?: boolean;
+    }>()
+    .catch(
+      () =>
+        ({} as {
+          customTitle?: string | null;
+          folderId?: string | null;
+          viewMode?: ViewMode | null;
+          alwaysMobilize?: boolean;
+        })
+    );
 
   const existing = await c.env.DB.prepare('SELECT id FROM subscriptions WHERE id = ? AND user_id = ?')
     .bind(subId, user.id)
@@ -587,6 +602,10 @@ feedRoutes.patch('/subscriptions/:id', async (c) => {
   if ('viewMode' in body) {
     sets.push('view_mode = ?');
     binds.push(body.viewMode || null);
+  }
+  if (typeof body.alwaysMobilize === 'boolean') {
+    sets.push('always_mobilize = ?');
+    binds.push(body.alwaysMobilize ? 1 : 0);
   }
 
   if (sets.length > 0) {

@@ -21,6 +21,8 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
   onChangeColumnListWidth,
   mobilizedIds,
   mobilizingId,
+  autoMobilizeFeedIds,
+  onToggleFeedAlwaysMobilize,
   readingPaneRef,
   onSelectIndex,
   onToggleRead,
@@ -339,7 +341,9 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
                   fontFamily={fontFamily}
                   showMobilized={mobilizedIds.has(activeArticle.id)}
                   mobilizing={mobilizingId === activeArticle.id}
+                  alwaysMobilizeFeed={autoMobilizeFeedIds.has(activeArticle.feedId)}
                   onToggleMobilized={() => onToggleMobilize(activeArticle)}
+                  onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(activeArticle.feedId)}
                 />
               </div>
             </div>

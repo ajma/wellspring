@@ -17,6 +17,8 @@ export interface ArticleViewCommonProps {
   onChangeColumnListWidth: (width: number) => void;
   mobilizedIds: Set<string>;
   mobilizingId: string | null;
+  autoMobilizeFeedIds: Set<string>;
+  onToggleFeedAlwaysMobilize: (feedId: string) => void;
   readingPaneRef?: React.RefObject<HTMLDivElement | null>;
   onSelectIndex: (index: number, open: boolean) => void;
   onToggleExpand: (index: number) => void;
@@ -168,6 +170,8 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
   listDensity,
   mobilizedIds,
   mobilizingId,
+  autoMobilizeFeedIds,
+  onToggleFeedAlwaysMobilize,
   onToggleExpand,
   onToggleRead,
   onToggleStar,
@@ -507,7 +511,9 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                       fontFamily={fontFamily}
                       showMobilized={showMobilized}
                       mobilizing={mobilizing}
+                      alwaysMobilizeFeed={autoMobilizeFeedIds.has(article.feedId)}
                       onToggleMobilized={() => onToggleMobilize(article)}
+                      onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(article.feedId)}
                     />
                   </div>
                 </div>

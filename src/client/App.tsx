@@ -678,6 +678,81 @@ export const App: React.FC = () => {
     [pushToast]
   );
 
+  const autoMobilizedAttemptedRef = useRef<Set<string>>(new Set());
+
+  const autoMobilizeFeedIds = useMemo(
+    () => new Set(sidebar.subscriptions.filter((s) => s.alwaysMobilize).map((s) => s.feedId)),
+    [sidebar.subscriptions]
+  );
+
+  const activeFeedSubscription = useMemo(
+    () =>
+      activeStream.type === 'feed'
+        ? sidebar.subscriptions.find((s) => s.feedId === activeStream.id) ?? null
+        : null,
+    [activeStream, sidebar.subscriptions]
+  );
+
+  const ensureMobilized = useCallback(
+    async (article: Article, silent = true) => {
+      if (mobilizedIds.has(article.id)) return;
+      if (article.fullContentHtml) {
+        setMobilizedIds((prev) => new Set(prev).add(article.id));
+        return;
+      }
+      if (autoMobilizedAttemptedRef.current.has(article.id)) return;
+      autoMobilizedAttemptedRef.current.add(article.id);
+      setMobilizingId(article.id);
+      try {
+        const res = await api.mobilizeArticle(article.id);
+        setArticles((prev) =>
+          prev.map((a) => (a.id === article.id ? { ...a, fullContentHtml: res.fullContentHtml } : a))
+        );
+        setMobilizedIds((prev) => new Set(prev).add(article.id));
+      } catch (err) {
+        if (!silent) {
+          pushToast(err instanceof Error ? err.message : 'Could not extract full article');
+        }
+      } finally {
+        setMobilizingId((curr) => (curr === article.id ? null : curr));
+      }
+    },
+    [mobilizedIds, pushToast]
+  );
+
+  const toggleFeedAlwaysMobilize = useCallback(
+    async (feedId: string) => {
+      const sub = sidebar.subscriptions.find((s) => s.feedId === feedId);
+      if (!sub) return;
+      const next = !sub.alwaysMobilize;
+      setSidebar((prev) => ({
+        ...prev,
+        subscriptions: prev.subscriptions.map((s) =>
+          s.id === sub.id ? { ...s, alwaysMobilize: next } : s
+        ),
+      }));
+      pushToast(
+        next ? `Always mobilizing "${sub.title}"` : `Disabled auto-mobilize for "${sub.title}"`
+      );
+      try {
+        const res = await api.updateSubscription(sub.id, { alwaysMobilize: next });
+        setSidebar(res.sidebar);
+        if (next) {
+          const openArt = articlesRef.current.find(
+            (a) => a.feedId === feedId && (a.id === expandedArticleId || (overlayOpen && articlesRef.current[selectedIndex]?.id === a.id) || (effectiveViewModeRef.current === 'column' && articlesRef.current[selectedIndex]?.id === a.id))
+          );
+          if (openArt) {
+            autoMobilizedAttemptedRef.current.delete(openArt.id);
+            void ensureMobilized(openArt, false);
+          }
+        }
+      } catch {
+        void refreshSidebar();
+      }
+    },
+    [sidebar.subscriptions, expandedArticleId, overlayOpen, selectedIndex, ensureMobilized, pushToast, refreshSidebar]
+  );
+
   const toggleMobilize = useCallback(
     async (article: Article) => {
       if (mobilizedIds.has(article.id)) {
@@ -974,6 +1049,14 @@ export const App: React.FC = () => {
     // Desktop Column or Expanded view: active selected article
     return selectedArticle ? selectedArticle.id : null;
   }, [activeStream.type, effectiveViewMode, expandedArticleId, overlayOpen, selectedArticle, isMobile]);
+
+  // Auto-mobilize opened article when its feed has "Always mobilize" enabled
+  useEffect(() => {
+    if (!openArticleId) return;
+    const art = articles.find((a) => a.id === openArticleId);
+    if (!art || !autoMobilizeFeedIds.has(art.feedId)) return;
+    void ensureMobilized(art, true);
+  }, [openArticleId, articles, autoMobilizeFeedIds, ensureMobilized]);
 
   // Sync reader state -> browser URL (pushState on navigation, replaceState on initial normalization & search typing)
   useEffect(() => {
@@ -1365,6 +1448,8 @@ export const App: React.FC = () => {
     onChangeColumnListWidth: (width: number) => updatePrefs({ columnListWidth: width }),
     mobilizedIds,
     mobilizingId,
+    autoMobilizeFeedIds,
+    onToggleFeedAlwaysMobilize: (feedId: string) => void toggleFeedAlwaysMobilize(feedId),
     readingPaneRef: columnReadingPaneRef,
     onSelectIndex: selectArticleAt,
     onToggleExpand: toggleExpandAt,
@@ -1616,6 +1701,12 @@ export const App: React.FC = () => {
               void sidebarProps.onCreateSavedSearch(name.trim(), query);
             }
           }}
+          feedAlwaysMobilize={activeFeedSubscription ? activeFeedSubscription.alwaysMobilize : null}
+          onToggleFeedAlwaysMobilize={
+            activeFeedSubscription
+              ? () => void toggleFeedAlwaysMobilize(activeFeedSubscription.feedId)
+              : undefined
+          }
           onRefresh={() => void handleRefresh()}
           onMarkAllRead={() => void handleMarkAllRead()}
         />
@@ -1715,6 +1806,7 @@ export const App: React.FC = () => {
           fontFamily={preferences.fontFamily}
           showMobilized={mobilizedIds.has(selectedArticle.id)}
           mobilizing={mobilizingId === selectedArticle.id}
+          alwaysMobilizeFeed={autoMobilizeFeedIds.has(selectedArticle.feedId)}
           scrollContainerRef={modalScrollRef}
           onPrev={() => selectArticleAt(selectedIndex - 1, true)}
           onNext={() => selectArticleAt(selectedIndex + 1, true)}
@@ -1723,6 +1815,7 @@ export const App: React.FC = () => {
           onToggleStar={() => void toggleStar(selectedArticle)}
           onToggleReadLater={() => void toggleReadLater(selectedArticle)}
           onToggleMobilize={() => void toggleMobilize(selectedArticle)}
+          onToggleAlwaysMobilizeFeed={() => void toggleFeedAlwaysMobilize(selectedArticle.feedId)}
           onOpenTags={() => setTagPopoverArticleId(selectedArticle.id)}
           onOpenOriginal={() => openUrlInNewTab(selectedArticle.url, false)}
           onMarkAboveRead={() => void handleMarkBatchDirection(selectedIndex, 'above')}

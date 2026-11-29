@@ -11,6 +11,8 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
   fontFamily,
   mobilizedIds,
   mobilizingId,
+  autoMobilizeFeedIds,
+  onToggleFeedAlwaysMobilize,
   onSelectIndex,
   onToggleRead,
   onToggleStar,
@@ -65,7 +67,9 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
                 fontFamily={fontFamily}
                 showMobilized={showMobilized}
                 mobilizing={mobilizing}
+                alwaysMobilizeFeed={autoMobilizeFeedIds.has(article.feedId)}
                 onToggleMobilized={() => onToggleMobilize(article)}
+                onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(article.feedId)}
               />
             </div>
 

@@ -13,6 +13,7 @@ import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
   BookmarkPlus,
+  FileText,
   X,
 } from 'lucide-react';
 import type { FilterMode, SortOrder, ViewMode } from '../../shared/types';
@@ -33,6 +34,8 @@ interface TopBarProps {
   onToggleSort: () => void;
   onSearchChange: (value: string) => void;
   onSaveSearch?: (query: string) => void;
+  feedAlwaysMobilize?: boolean | null;
+  onToggleFeedAlwaysMobilize?: () => void;
   onRefresh: () => void;
   onMarkAllRead: () => void;
 }
@@ -67,6 +70,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleSort,
   onSearchChange,
   onSaveSearch,
+  feedAlwaysMobilize = null,
+  onToggleFeedAlwaysMobilize,
   onRefresh,
   onMarkAllRead,
 }) => {
@@ -251,6 +256,28 @@ export const TopBar: React.FC<TopBarProps> = ({
                 );
               })}
             </div>
+          )}
+
+          {/* Per-feed Always Mobilize toggle */}
+          {feedAlwaysMobilize !== null && onToggleFeedAlwaysMobilize && (
+            <button
+              type="button"
+              onClick={onToggleFeedAlwaysMobilize}
+              title={
+                feedAlwaysMobilize
+                  ? 'Always load full text for this feed (enabled)'
+                  : 'Always load full text for this feed'
+              }
+              className="touch-icon-btn p-2.5 md:px-2 md:py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{
+                borderColor: feedAlwaysMobilize ? 'var(--accent)' : 'var(--border-strong)',
+                backgroundColor: feedAlwaysMobilize ? 'var(--accent-subtle)' : 'transparent',
+                color: feedAlwaysMobilize ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+            >
+              <FileText className="w-5 h-5 md:w-4 md:h-4" />
+              <span className="hidden xl:inline">Auto full text</span>
+            </button>
           )}
 
           {/* Refresh */}

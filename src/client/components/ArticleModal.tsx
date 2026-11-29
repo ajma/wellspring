@@ -13,6 +13,7 @@ interface ArticleModalProps {
   fontFamily: FontFamily;
   showMobilized: boolean;
   mobilizing: boolean;
+  alwaysMobilizeFeed?: boolean;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   onPrev: () => void;
   onNext: () => void;
@@ -21,6 +22,7 @@ interface ArticleModalProps {
   onToggleStar: () => void;
   onToggleReadLater: () => void;
   onToggleMobilize: () => void;
+  onToggleAlwaysMobilizeFeed?: () => void;
   onOpenTags: () => void;
   onOpenOriginal: () => void;
   onMarkAboveRead: () => void;
@@ -35,6 +37,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
   fontFamily,
   showMobilized,
   mobilizing,
+  alwaysMobilizeFeed = false,
   scrollContainerRef,
   onPrev,
   onNext,
@@ -43,6 +46,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
   onToggleStar,
   onToggleReadLater,
   onToggleMobilize,
+  onToggleAlwaysMobilizeFeed,
   onOpenTags,
   onOpenOriginal,
   onMarkAboveRead,
@@ -202,7 +206,9 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                 fontFamily={fontFamily}
                 showMobilized={showMobilized}
                 mobilizing={mobilizing}
+                alwaysMobilizeFeed={alwaysMobilizeFeed}
                 onToggleMobilized={onToggleMobilize}
+                onToggleAlwaysMobilizeFeed={onToggleAlwaysMobilizeFeed}
               />
             </div>
           </div>

@@ -9,7 +9,9 @@ interface ArticleBodyProps {
   fontFamily: FontFamily;
   showMobilized: boolean;
   mobilizing: boolean;
+  alwaysMobilizeFeed?: boolean;
   onToggleMobilized: () => void;
+  onToggleAlwaysMobilizeFeed?: () => void;
   compactHeader?: boolean;
 }
 
@@ -19,7 +21,9 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
   fontFamily,
   showMobilized,
   mobilizing,
+  alwaysMobilizeFeed = false,
   onToggleMobilized,
+  onToggleAlwaysMobilizeFeed,
   compactHeader = false,
 }) => {
   const htmlToRender = useMemo(() => {
@@ -165,6 +169,20 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
           <FileText className="w-4 h-4" />
           {showMobilized ? 'Showing full text' : 'Load full content'} <kbd className="ml-1">w</kbd>
         </button>
+        {onToggleAlwaysMobilizeFeed && (
+          <label
+            className="inline-flex items-center gap-1.5 text-xs cursor-pointer select-none"
+            style={{ color: alwaysMobilizeFeed ? 'var(--accent)' : 'var(--text-muted)' }}
+          >
+            <input
+              type="checkbox"
+              checked={alwaysMobilizeFeed}
+              onChange={onToggleAlwaysMobilizeFeed}
+              className="cursor-pointer"
+            />
+            <span>Always for this feed</span>
+          </label>
+        )}
       </div>
     </div>
   );

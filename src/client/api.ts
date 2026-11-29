@@ -143,7 +143,15 @@ export const api = {
         excludeIds: options?.excludeIds ?? [],
       }),
     }),
-  updateSubscription: (subId: string, patch: { customTitle?: string | null; folderId?: string | null; viewMode?: ViewMode | null }) =>
+  updateSubscription: (
+    subId: string,
+    patch: {
+      customTitle?: string | null;
+      folderId?: string | null;
+      viewMode?: ViewMode | null;
+      alwaysMobilize?: boolean;
+    }
+  ) =>
     request<{ sidebar: SidebarSnapshot }>(`/api/subscriptions/${subId}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),

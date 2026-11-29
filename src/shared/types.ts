@@ -81,6 +81,7 @@ export interface Subscription {
   iconUrl: string | null;
   viewMode: ViewMode | null;
   sortOrder: number;
+  alwaysMobilize: boolean;
   lastFetchedAt: number | null;
   lastError: string | null;
   unreadCount: number;

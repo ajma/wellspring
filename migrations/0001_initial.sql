@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   custom_title TEXT,
   view_mode TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
+  always_mobilize INTEGER NOT NULL DEFAULT 0,
   marked_all_read_at INTEGER,
   created_at INTEGER NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
