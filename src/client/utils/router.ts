@@ -14,6 +14,10 @@ const VALID_VIEWS = new Set<ViewMode>(['list', 'expanded', 'column', 'card', 'ma
 const VALID_FILTERS = new Set<FilterMode>(['unread', 'all']);
 const VALID_SORTS = new Set<SortOrder>(['newest', 'oldest']);
 
+export function isPricingPath(pathname: string): boolean {
+  return (pathname.replace(/\/+$/, '') || '/') === '/pricing';
+}
+
 export function parseReaderUrl(pathname: string, search: string): ParsedReaderUrl {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
   const segments = cleanPath === '/' ? [] : cleanPath.slice(1).split('/').map((s) => decodeURIComponent(s));

@@ -4,11 +4,17 @@ import type { User } from '../../shared/types';
 import { api } from '../api';
 
 interface AuthScreenProps {
+  initialMode?: 'login' | 'register';
   onAuthenticated: (user: User) => void;
+  onOpenPricing: () => void;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+export const AuthScreen: React.FC<AuthScreenProps> = ({
+  initialMode = 'login',
+  onAuthenticated,
+  onOpenPricing,
+}) => {
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -42,14 +48,27 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated }) => {
         className="lg:w-[48%] p-8 lg:p-14 flex flex-col justify-between border-b lg:border-b-0 lg:border-r"
         style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
       >
-        <div className="flex items-center gap-2.5">
-          <div
-            className="w-8 h-8 rounded-md flex items-center justify-center text-white"
-            style={{ backgroundColor: 'var(--accent)' }}
-          >
-            <Rss className="w-4 h-4" />
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-8 h-8 rounded-md flex items-center justify-center text-white"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              <Rss className="w-4 h-4" />
+            </div>
+            <span className="font-semibold text-base tracking-tight">Wellspring Reader</span>
           </div>
-          <span className="font-semibold text-base tracking-tight">Wellspring Reader</span>
+          <a
+            href="/pricing"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenPricing();
+            }}
+            className="text-xs font-medium px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Pricing
+          </a>
         </div>
 
         <div className="my-12 max-w-md">

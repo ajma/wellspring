@@ -150,6 +150,7 @@ interface SidebarProps {
   onOpenRules: () => void;
   onOpenPreferences: () => void;
   onOpenShortcuts: () => void;
+  onOpenPricing: () => void;
   onLogout: () => void;
   isMobileDrawer?: boolean;
   onCloseMobileDrawer?: () => void;
@@ -175,6 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenRules,
   onOpenPreferences,
   onOpenShortcuts,
+  onOpenPricing,
   onLogout,
   isMobileDrawer = false,
   onCloseMobileDrawer,
@@ -1022,20 +1024,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div
-          className="px-2 py-1.5 flex items-center justify-between text-xs border-t pt-2"
+          className="px-2 py-1.5 flex items-center justify-between gap-2 text-xs border-t pt-2"
           style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
         >
           <span className="truncate font-medium" title={user.email}>
             {user.username}
           </span>
-          <button
-            type="button"
-            onClick={onLogout}
-            title="Sign out"
-            className="p-1 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <a
+              href="/pricing"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenPricing();
+              }}
+              className="px-1.5 py-0.5 rounded text-[11px] font-medium hover:bg-[var(--bg-hover)] transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+              title="View plans & pricing"
+            >
+              Plans
+            </a>
+            <button
+              type="button"
+              onClick={onLogout}
+              title="Sign out"
+              className="p-1 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     </aside>

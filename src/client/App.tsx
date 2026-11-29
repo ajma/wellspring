@@ -14,8 +14,9 @@ import {
 import { VIEW_LABELS } from '../shared/shortcuts';
 import { api } from './api';
 import { openUrlInNewTab } from './utils/format';
-import { buildReaderUrl, parseReaderUrl } from './utils/router';
+import { buildReaderUrl, isPricingPath, parseReaderUrl } from './utils/router';
 import { AuthScreen } from './components/AuthScreen';
+import { PricingPage } from './components/PricingPage';
 import { Sidebar, buildSidebarNavItems, streamKey } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { DashboardView } from './components/DashboardView';
@@ -50,6 +51,10 @@ export const App: React.FC = () => {
 
   const [authChecked, setAuthChecked] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [showPricing, setShowPricing] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isPricingPath(window.location.pathname) : false
+  );
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [sidebar, setSidebar] = useState<SidebarSnapshot>(EMPTY_SIDEBAR);
   const [sidebarLoaded, setSidebarLoaded] = useState(false);
@@ -378,9 +383,49 @@ export const App: React.FC = () => {
   const debouncedQueryRef = useRef(debouncedQuery);
   debouncedQueryRef.current = debouncedQuery;
 
+  const openPricingPage = useCallback(() => {
+    setMobileSidebarOpen(false);
+    setShowPricing(true);
+    if (!isPricingPath(window.location.pathname)) {
+      window.history.pushState(null, '', '/pricing');
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const closePricingToAuth = useCallback((mode: 'login' | 'register') => {
+    setAuthInitialMode(mode);
+    setShowPricing(false);
+    if (isPricingPath(window.location.pathname)) {
+      window.history.pushState(null, '', '/');
+    }
+  }, []);
+
+  const closePricingToReader = useCallback(() => {
+    setShowPricing(false);
+    const readerUrl = buildReaderUrl({
+      stream: activeStreamRef.current,
+      articleId: null,
+      view: effectiveViewModeRef.current,
+      filter: preferencesRef.current.filterMode,
+      sort: preferencesRef.current.sortOrder,
+      q: debouncedQueryRef.current,
+    });
+    if (isPricingPath(window.location.pathname)) {
+      window.history.pushState(null, '', readerUrl);
+    }
+  }, []);
+
   useEffect(() => {
-    if (!user) return;
     const onPopState = () => {
+      if (isPricingPath(window.location.pathname)) {
+        setShowPricing(true);
+        setMobileSidebarOpen(false);
+        return;
+      }
+
+      setShowPricing(false);
+      if (!user) return;
+
       const parsed = parseReaderUrl(window.location.pathname, window.location.search);
       isApplyingPopstateRef.current = true;
       setMobileSidebarOpen(false);
@@ -887,6 +932,7 @@ export const App: React.FC = () => {
 
   // Sync reader state -> browser URL (pushState on navigation, replaceState on initial normalization & search typing)
   useEffect(() => {
+    if (showPricing) return;
     if (!user || !sidebarLoaded || loadingArticles) return;
     if (pendingArticleIdRef.current !== null) return;
     if (isApplyingPopstateRef.current) {
@@ -916,6 +962,7 @@ export const App: React.FC = () => {
     }
     hasNormalizedUrlRef.current = true;
   }, [
+    showPricing,
     user,
     sidebarLoaded,
     loadingArticles,
@@ -929,6 +976,10 @@ export const App: React.FC = () => {
 
   // Keep document <title> in sync with active article & stream
   useEffect(() => {
+    if (showPricing) {
+      document.title = 'Pricing · Wellspring Reader';
+      return;
+    }
     if (!user) {
       document.title = 'Wellspring Reader';
       return;
@@ -939,7 +990,7 @@ export const App: React.FC = () => {
     } else {
       document.title = `${streamTitle} · Wellspring`;
     }
-  }, [user, openArticleId, articles, streamTitle]);
+  }, [showPricing, user, openArticleId, articles, streamTitle]);
 
   const hasBlockingModal = Boolean(
     quickAccessScope ||
@@ -952,7 +1003,7 @@ export const App: React.FC = () => {
 
   // Full keyboard shortcut wiring
   useKeyboardShortcuts({
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !showPricing,
     hasModalOpen: hasBlockingModal,
     hasArticleOverlayOpen: overlayOpen,
     onChordChange: setActiveChord,
@@ -1167,6 +1218,32 @@ export const App: React.FC = () => {
     onOpenShortcutsHelp: () => setShowShortcuts(true),
   });
 
+  if (showPricing) {
+    return (
+      <>
+        <PricingPage
+          user={user}
+          onBackToReader={closePricingToReader}
+          onGoToAuth={closePricingToAuth}
+          onSelectPlan={(plan, billing) => {
+            if (!user) {
+              closePricingToAuth('register');
+              return;
+            }
+            if (plan === 'free') {
+              closePricingToReader();
+              return;
+            }
+            const label = plan === 'plus' ? 'Plus' : 'Pro';
+            const cadence = billing === 'annual' ? 'annual' : 'monthly';
+            pushToast(`${label} (${cadence}) checkout coming soon`);
+          }}
+        />
+        <ToastStack toasts={toasts} activeChord={null} />
+      </>
+    );
+  }
+
   if (!authChecked) {
     return (
       <div
@@ -1181,6 +1258,9 @@ export const App: React.FC = () => {
   if (!user) {
     return (
       <AuthScreen
+        key={authInitialMode}
+        initialMode={authInitialMode}
+        onOpenPricing={openPricingPage}
         onAuthenticated={(u) => {
           setUser(u);
           setPreferences(u.preferences);
@@ -1361,6 +1441,7 @@ export const App: React.FC = () => {
       setMobileSidebarOpen(false);
       setShowShortcuts(true);
     },
+    onOpenPricing: openPricingPage,
     onLogout: async () => {
       setMobileSidebarOpen(false);
       await api.logout();

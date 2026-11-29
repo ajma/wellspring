@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildReaderUrl, parseReaderUrl } from '../src/client/utils/router';
+import { buildReaderUrl, isPricingPath, parseReaderUrl } from '../src/client/utils/router';
 
 describe('Reader URL router', () => {
   it('builds and parses folder + article + view + filter + sort + search', () => {
@@ -80,5 +80,12 @@ describe('Reader URL router', () => {
     expect(parsed.isRoot).toBe(true);
     expect(parsed.stream).toEqual({ type: 'all' });
     expect(parsed.articleId).toBeNull();
+  });
+
+  it('recognizes /pricing route with or without trailing slash', () => {
+    expect(isPricingPath('/pricing')).toBe(true);
+    expect(isPricingPath('/pricing/')).toBe(true);
+    expect(isPricingPath('/all')).toBe(false);
+    expect(isPricingPath('/')).toBe(false);
   });
 });
