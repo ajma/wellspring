@@ -102,6 +102,20 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+  getFeverConfig: () =>
+    request<{ enabled: boolean; allowed: boolean; endpointUrl: string; email: string }>('/api/auth/fever'),
+  enableFeverSync: (password?: string) =>
+    request<{ enabled: boolean; allowed: boolean; endpointUrl: string; email: string; password: string }>(
+      '/api/auth/fever',
+      {
+        method: 'POST',
+        body: JSON.stringify(password ? { password } : {}),
+      }
+    ),
+  disableFeverSync: () =>
+    request<{ enabled: boolean }>('/api/auth/fever', {
+      method: 'DELETE',
+    }),
 
   // Sidebar & Feeds
   getSidebar: () => request<SidebarSnapshot>('/api/sidebar'),

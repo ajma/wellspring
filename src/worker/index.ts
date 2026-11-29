@@ -5,6 +5,7 @@ import { feedRoutes } from './routes/feeds';
 import { articleRoutes } from './routes/articles';
 import { rulesAndTagsRoutes } from './routes/rules';
 import { adminRoutes } from './routes/admin';
+import { feverRoutes } from './routes/fever';
 import { refreshStaleFeedsForCron, runCronMaintenance } from './feeds-service';
 
 const app = new Hono<AppContext>();
@@ -14,6 +15,7 @@ const api = new Hono<AppContext>().basePath('/api');
 api.get('/health', (c) => c.json({ status: 'ok', service: 'wellspring' }));
 
 api.route('/auth', authRoutes);
+api.route('/fever', feverRoutes);
 api.route('/', feedRoutes);
 api.route('/articles', articleRoutes);
 api.route('/', rulesAndTagsRoutes);

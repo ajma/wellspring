@@ -4,6 +4,7 @@ import {
   createSession,
   destroySession,
   generateId,
+  generateToken,
   getSessionUser,
   hashPassword,
   isEmailInAdminAllowlist,
@@ -20,7 +21,8 @@ import {
   type PlanTier,
   type UserPreferences,
 } from '../../shared/types';
-import { getUserPlanUsage } from '../plan-guard';
+import { checkFeverApiPermission, getUserPlanUsage, planLimitResponse } from '../plan-guard';
+import { computeFeverApiKey } from '../md5';
 
 export const authRoutes = new Hono<AppContext>();
 
@@ -215,4 +217,53 @@ authRoutes.patch('/preferences', requireAuth, async (c) => {
     .run();
 
   return c.json({ preferences: merged });
+});
+
+// Fever API sync credentials (Plus & Pro)
+authRoutes.get('/fever', requireAuth, async (c) => {
+  const user = c.get('user');
+  const row = await c.env.DB.prepare('SELECT fever_api_key FROM users WHERE id = ?')
+    .bind(user.id)
+    .first<{ fever_api_key: string | null }>();
+  const origin = new URL(c.req.url).origin;
+  return c.json({
+    enabled: Boolean(row?.fever_api_key),
+    allowed: getPlanLimits(user.plan).allowFeverApi,
+    endpointUrl: `${origin}/api/fever`,
+    email: user.email,
+  });
+});
+
+authRoutes.post('/fever', requireAuth, async (c) => {
+  const user = c.get('user');
+  const violation = checkFeverApiPermission(user);
+  if (violation) {
+    return planLimitResponse(c, violation);
+  }
+
+  const body = await c.req.json<{ password?: string }>().catch(() => ({} as { password?: string }));
+  const rawPassword = (body.password || '').trim() || `ws_${generateToken(12)}`;
+  if (rawPassword.length < 8) {
+    return c.json({ error: 'API password must be at least 8 characters.' }, 400);
+  }
+
+  const apiKey = computeFeverApiKey(user.email, rawPassword);
+  await c.env.DB.prepare('UPDATE users SET fever_api_key = ? WHERE id = ?')
+    .bind(apiKey, user.id)
+    .run();
+
+  const origin = new URL(c.req.url).origin;
+  return c.json({
+    enabled: true,
+    allowed: true,
+    endpointUrl: `${origin}/api/fever`,
+    email: user.email,
+    password: rawPassword,
+  });
+});
+
+authRoutes.delete('/fever', requireAuth, async (c) => {
+  const user = c.get('user');
+  await c.env.DB.prepare('UPDATE users SET fever_api_key = NULL WHERE id = ?').bind(user.id).run();
+  return c.json({ enabled: false });
 });

@@ -1,5 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Settings, Download, Sun, Moon, Monitor, X, Sparkles, ArrowUpRight } from 'lucide-react';
+import {
+  Settings,
+  Download,
+  Sun,
+  Moon,
+  Monitor,
+  X,
+  Sparkles,
+  ArrowUpRight,
+  Smartphone,
+  Copy,
+  Check,
+  KeyRound,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import {
   getPlanLimits,
   type FontFamily,
@@ -35,6 +50,16 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
 }) => {
   const [usage, setUsage] = useState<PlanUsage | null>(null);
   const [switchingPlan, setSwitchingPlan] = useState(false);
+  const [fever, setFever] = useState<{
+    enabled: boolean;
+    allowed: boolean;
+    endpointUrl: string;
+    email: string;
+  } | null>(null);
+  const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
+  const [feverBusy, setFeverBusy] = useState(false);
+  const [feverError, setFeverError] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'url' | 'email' | 'password' | null>(null);
   const limits = getPlanLimits(user.plan);
 
   useEffect(() => {
@@ -42,7 +67,54 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
       .getUsage()
       .then((res) => setUsage(res.usage))
       .catch(() => {});
+    void api
+      .getFeverConfig()
+      .then((res) => setFever(res))
+      .catch(() => {});
   }, [user.plan]);
+
+  const copyValue = async (key: 'url' | 'email' | 'password', value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
+    } catch {
+      // Fallback ignored if clipboard blocked
+    }
+  };
+
+  const handleGenerateFever = async () => {
+    setFeverBusy(true);
+    setFeverError(null);
+    try {
+      const res = await api.enableFeverSync();
+      setFever({
+        enabled: res.enabled,
+        allowed: res.allowed,
+        endpointUrl: res.endpointUrl,
+        email: res.email,
+      });
+      setGeneratedPassword(res.password);
+    } catch (err) {
+      setFeverError((err as Error).message || 'Could not generate API password');
+    } finally {
+      setFeverBusy(false);
+    }
+  };
+
+  const handleDisableFever = async () => {
+    setFeverBusy(true);
+    setFeverError(null);
+    try {
+      await api.disableFeverSync();
+      setFever((prev) => (prev ? { ...prev, enabled: false } : prev));
+      setGeneratedPassword(null);
+    } catch (err) {
+      setFeverError((err as Error).message || 'Could not disable Fever API');
+    } finally {
+      setFeverBusy(false);
+    }
+  };
 
   const handleDevPlanChange = async (nextPlan: PlanTier) => {
     if (nextPlan === user.plan || switchingPlan) return;
@@ -338,6 +410,191 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
               onChange={(e) => onUpdate({ markReadOnScroll: e.target.checked })}
               className="w-4 h-4 cursor-pointer"
             />
+          </div>
+
+          {/* Third-Party App Sync (Fever API) */}
+          <div
+            className="pt-4 border-t space-y-3"
+            style={{ borderColor: 'var(--border)' }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <Smartphone className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--accent)' }} />
+                <div>
+                  <div className="font-medium flex items-center gap-1.5">
+                    <span>Third-party app sync (Fever API)</span>
+                    {fever?.allowed && fever.enabled && (
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                        style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
+                      >
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Connect NetNewsWire, Reeder, Unread, or FeedMe
+                  </div>
+                </div>
+              </div>
+              {fever && !fever.allowed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenPricing();
+                  }}
+                  className="px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <span>Upgrade</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {fever && !fever.allowed && (
+              <div
+                className="text-xs rounded-lg border px-3 py-2"
+                style={{
+                  backgroundColor: 'var(--bg-chrome)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                Available on Plus and Pro plans.
+              </div>
+            )}
+
+            {fever && fever.allowed && (
+              <div
+                className="rounded-lg border p-3 space-y-2.5 text-xs"
+                style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Server URL
+                    </div>
+                    <div className="font-mono text-[11.5px] truncate">{fever.endpointUrl}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyValue('url', fever.endpointUrl)}
+                    className="px-2 py-1 rounded border text-[11px] inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                    style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-canvas)' }}
+                  >
+                    {copiedKey === 'url' ? (
+                      <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedKey === 'url' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Email / Username
+                    </div>
+                    <div className="font-mono text-[11.5px] truncate">{fever.email}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyValue('email', fever.email)}
+                    className="px-2 py-1 rounded border text-[11px] inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                    style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-canvas)' }}
+                  >
+                    {copiedKey === 'email' ? (
+                      <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedKey === 'email' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+
+                {generatedPassword && (
+                  <div
+                    className="rounded-md border p-2.5 space-y-1.5"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--accent)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-[11px]" style={{ color: 'var(--accent)' }}>
+                        API Password (shown once)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void copyValue('password', generatedPassword)}
+                        className="px-2 py-0.5 rounded border text-[11px] inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer"
+                        style={{ borderColor: 'var(--border-strong)' }}
+                      >
+                        {copiedKey === 'password' ? (
+                          <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedKey === 'password' ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                    <div className="font-mono text-xs break-all select-all">{generatedPassword}</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Save this in your RSS app now. You can reset it anytime if needed.
+                    </div>
+                  </div>
+                )}
+
+                {feverError && (
+                  <div className="text-[11px]" style={{ color: 'var(--danger)' }}>
+                    {feverError}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={feverBusy}
+                    onClick={() => void handleGenerateFever()}
+                    className="px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-60"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {fever.enabled ? (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    ) : (
+                      <KeyRound className="w-3.5 h-3.5" />
+                    )}
+                    <span>{fever.enabled ? 'Reset API password' : 'Generate API password'}</span>
+                  </button>
+                  {fever.enabled && (
+                    <button
+                      type="button"
+                      disabled={feverBusy}
+                      onClick={() => void handleDisableFever()}
+                      className="px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-60"
+                      style={{
+                        borderColor: 'var(--border)',
+                        color: 'var(--danger)',
+                      }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Disable</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* OPML Export */}

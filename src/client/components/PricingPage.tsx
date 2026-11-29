@@ -177,11 +177,11 @@ const COMPARISON_SECTIONS: ComparisonSection[] = [
     title: 'Integrations & Extras',
     rows: [
       {
-        feature: 'Third-party app sync (Fever & Google Reader API)',
-        detail: 'Use NetNewsWire, Reeder, or Unread with Wellspring',
+        feature: 'Third-party app sync (Fever API)',
+        detail: 'Use NetNewsWire, Reeder, Unread, or FeedMe with Wellspring',
         free: false,
-        plus: { text: 'Included', soon: true },
-        pro: { text: 'Included', soon: true },
+        plus: true,
+        pro: true,
       },
       {
         feature: 'Newsletter-to-RSS inbox',

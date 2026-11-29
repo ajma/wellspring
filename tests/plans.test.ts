@@ -8,7 +8,7 @@ import {
   normalizePlanTier,
   resolveEffectivePlan,
 } from '../src/shared/plans';
-import { checkRegexRulePermission } from '../src/worker/plan-guard';
+import { checkFeverApiPermission, checkRegexRulePermission } from '../src/worker/plan-guard';
 import { DEFAULT_PREFERENCES, type User } from '../src/shared/types';
 
 function makeUser(plan: User['plan']): User {
@@ -88,5 +88,17 @@ describe('plan tiers & entitlements', () => {
     });
     expect(checkRegexRulePermission(makeUser('plus'), regexCond)).toBeNull();
     expect(checkRegexRulePermission(makeUser('pro'), regexCond)).toBeNull();
+  });
+
+  it('gates Fever API sync to Plus and Pro plans', () => {
+    expect(PLAN_LIMITS.free.allowFeverApi).toBe(false);
+    expect(PLAN_LIMITS.plus.allowFeverApi).toBe(true);
+    expect(PLAN_LIMITS.pro.allowFeverApi).toBe(true);
+    expect(checkFeverApiPermission(makeUser('free'))).toMatchObject({
+      limitType: 'fever_api',
+      requiredPlan: 'plus',
+    });
+    expect(checkFeverApiPermission(makeUser('plus'))).toBeNull();
+    expect(checkFeverApiPermission(makeUser('pro'))).toBeNull();
   });
 });

@@ -180,6 +180,16 @@ export function checkSavedSearchPermission(user: User): PlanLimitViolation | nul
   };
 }
 
+export function checkFeverApiPermission(user: User): PlanLimitViolation | null {
+  const limits = getPlanLimits(user.plan);
+  if (limits.allowFeverApi) return null;
+  return {
+    message: 'Third-party app sync (Fever API) is available on Plus and Pro plans.',
+    limitType: 'fever_api',
+    requiredPlan: 'plus',
+  };
+}
+
 export async function checkDailyMobilizationLimit(
   db: D1Database,
   user: User,

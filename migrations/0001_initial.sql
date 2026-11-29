@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
   plan_status TEXT NOT NULL DEFAULT 'active',
   plan_expires_at INTEGER,
   is_admin INTEGER NOT NULL DEFAULT 0,
+  fever_api_key TEXT,
   stripe_customer_id TEXT,
   stripe_subscription_id TEXT,
   preferences_json TEXT NOT NULL DEFAULT '{}',
