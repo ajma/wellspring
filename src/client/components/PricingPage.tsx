@@ -508,14 +508,14 @@ export const PricingPage: React.FC<PricingPageProps> = ({
 
               <div className="mt-5 flex items-baseline gap-1">
                 <span className="text-3xl font-semibold tracking-tight tabular-nums">
-                  {billing === 'annual' ? '$4' : '$5'}
+                  {billing === 'annual' ? '$48' : '$5'}
                 </span>
                 <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  / month
+                  {billing === 'annual' ? '/ year' : '/ month'}
                 </span>
               </div>
               <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {billing === 'annual' ? 'Billed $48 annually (save $12/yr)' : 'Billed monthly · cancel anytime'}
+                {billing === 'annual' ? 'Works out to $4/mo · save $12/yr' : 'Billed monthly · cancel anytime'}
               </div>
 
               <ul className="mt-6 space-y-2.5 text-xs sm:text-[13px]" style={{ color: 'var(--text-secondary)' }}>
@@ -570,14 +570,14 @@ export const PricingPage: React.FC<PricingPageProps> = ({
 
               <div className="mt-5 flex items-baseline gap-1">
                 <span className="text-3xl font-semibold tracking-tight tabular-nums">
-                  {billing === 'annual' ? '$7.42' : '$9'}
+                  {billing === 'annual' ? '$89' : '$9'}
                 </span>
                 <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  / month
+                  {billing === 'annual' ? '/ year' : '/ month'}
                 </span>
               </div>
               <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {billing === 'annual' ? 'Billed $89 annually (save $19/yr)' : 'Billed monthly · cancel anytime'}
+                {billing === 'annual' ? 'Works out to $7.42/mo · save $19/yr' : 'Billed monthly · cancel anytime'}
               </div>
 
               <ul className="mt-6 space-y-2.5 text-xs sm:text-[13px]" style={{ color: 'var(--text-secondary)' }}>
