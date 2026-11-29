@@ -499,14 +499,14 @@ export const PricingPage: React.FC<PricingPageProps> = ({
 
               <div className="mt-5 flex items-baseline gap-1">
                 <span className="text-3xl font-semibold tracking-tight tabular-nums">
-                  {billing === 'annual' ? '$3.25' : '$4'}
+                  {billing === 'annual' ? '$4' : '$5'}
                 </span>
                 <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                   / month
                 </span>
               </div>
               <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {billing === 'annual' ? 'Billed $39 annually (save $9/yr)' : 'Billed monthly · cancel anytime'}
+                {billing === 'annual' ? 'Billed $48 annually (save $12/yr)' : 'Billed monthly · cancel anytime'}
               </div>
 
               <ul className="mt-6 space-y-2.5 text-xs sm:text-[13px]" style={{ color: 'var(--text-secondary)' }}>
@@ -634,7 +634,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                         Plus
                       </div>
                       <div className="text-xs font-normal mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        {billing === 'annual' ? '$39 / yr' : '$4 / mo'}
+                        {billing === 'annual' ? '$48 / yr' : '$5 / mo'}
                       </div>
                     </th>
                     <th className="py-3.5 px-3 text-center w-[18.6%]">
