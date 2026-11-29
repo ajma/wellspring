@@ -79,6 +79,28 @@ articleRoutes.get('/', async (c) => {
     if (filter === 'unread') {
       where.push(`${EFFECTIVE_IS_READ_SQL} = 0`);
     }
+  } else if (streamType === 'saved_search' && streamId) {
+    const ss = await c.env.DB.prepare(
+      'SELECT query FROM saved_searches WHERE id = ? AND user_id = ?'
+    )
+      .bind(streamId, user.id)
+      .first<{ query: string }>();
+    if (!ss) {
+      return c.json({ articles: [], hasMore: false, nextCursor: null });
+    }
+    const ftsQuery = buildFtsQuery(ss.query);
+    const pattern = `%${ss.query.toLowerCase()}%`;
+    if (ftsQuery) {
+      where.push(
+        '(a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?) OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
+      );
+      binds.push(ftsQuery, pattern);
+    } else {
+      where.push(
+        '(LOWER(a.title) LIKE ? OR LOWER(COALESCE(a.summary, \'\')) LIKE ? OR LOWER(COALESCE(a.author, \'\')) LIKE ? OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
+      );
+      binds.push(pattern, pattern, pattern, pattern);
+    }
   }
 
   if (q) {
@@ -593,6 +615,26 @@ articleRoutes.post('/mark-all-read', async (c) => {
       'EXISTS (SELECT 1 FROM user_articles ua2 WHERE ua2.article_id = a.id AND ua2.user_id = ? AND ua2.is_read_later = 1)'
     );
     binds.push(user.id);
+  } else if (streamType === 'saved_search' && streamId) {
+    const ss = await c.env.DB.prepare(
+      'SELECT query FROM saved_searches WHERE id = ? AND user_id = ?'
+    )
+      .bind(streamId, user.id)
+      .first<{ query: string }>();
+    if (!ss) return c.json({ ok: true });
+    const ftsQuery = buildFtsQuery(ss.query);
+    const pattern = `%${ss.query.toLowerCase()}%`;
+    if (ftsQuery) {
+      where.push(
+        '(a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?) OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
+      );
+      binds.push(ftsQuery, pattern);
+    } else {
+      where.push(
+        '(LOWER(a.title) LIKE ? OR LOWER(COALESCE(a.summary, \'\')) LIKE ? OR LOWER(COALESCE(a.author, \'\')) LIKE ? OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
+      );
+      binds.push(pattern, pattern, pattern, pattern);
+    }
   }
 
   if (body.olderThanMs) {
@@ -605,6 +647,7 @@ articleRoutes.post('/mark-all-read', async (c) => {
      SELECT ?, a.id, 1, ?
      FROM articles a
      JOIN subscriptions s ON s.feed_id = a.feed_id
+     JOIN feeds f ON f.id = a.feed_id
      WHERE ${where.join(' AND ')}
      ON CONFLICT(user_id, article_id) DO UPDATE SET
        is_read = 1,

@@ -94,6 +94,15 @@ export interface Tag {
   articleCount: number;
 }
 
+export interface SavedSearch {
+  id: string;
+  name: string;
+  query: string;
+  viewMode: ViewMode | null;
+  unreadCount: number;
+  createdAt: number;
+}
+
 export interface Article {
   id: string;
   feedId: string;
@@ -136,7 +145,8 @@ export type StreamTarget =
   | { type: 'read_later' }
   | { type: 'folder'; id: string }
   | { type: 'feed'; id: string }
-  | { type: 'tag'; id: string };
+  | { type: 'tag'; id: string }
+  | { type: 'saved_search'; id: string };
 
 export type RuleField = 'title' | 'content' | 'author' | 'url';
 export type RuleOperator = 'contains' | 'not_contains' | 'equals' | 'regex';
@@ -171,6 +181,7 @@ export interface SidebarSnapshot {
   folders: Folder[];
   subscriptions: Subscription[];
   tags: Tag[];
+  savedSearches: SavedSearch[];
   counts: {
     allUnread: number;
     starred: number;

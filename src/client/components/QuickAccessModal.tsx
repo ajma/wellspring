@@ -118,6 +118,16 @@ export const QuickAccessModal: React.FC<QuickAccessModalProps> = ({
           onSelect: () => onNavigate({ type: 'tag', id: tag.id }),
         });
       }
+      for (const ss of sidebar.savedSearches) {
+        list.push({
+          id: `saved_search:${ss.id}`,
+          label: ss.name,
+          sublabel: `Smart stream · "${ss.query}"`,
+          badge: ss.unreadCount,
+          icon: <Search className="w-4 h-4" style={{ color: 'var(--accent)' }} />,
+          onSelect: () => onNavigate({ type: 'saved_search', id: ss.id }),
+        });
+      }
     }
 
     if (scope === 'all' || scope === 'feeds') {

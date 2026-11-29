@@ -60,6 +60,19 @@ describe('Reader URL router', () => {
       view: 'list',
     });
 
+    const searchUrl = buildReaderUrl({
+      stream: { type: 'saved_search', id: 'ss-1' },
+      articleId: null,
+      view: 'list',
+      filter: 'unread',
+      sort: 'newest',
+      q: '',
+    });
+    expect(searchUrl).toBe('/search/ss-1?view=list&filter=unread');
+    expect(parseReaderUrl('/search/ss-1', '?view=list&filter=unread')).toMatchObject({
+      stream: { type: 'saved_search', id: 'ss-1' },
+    });
+
     const dashUrl = buildReaderUrl({
       stream: { type: 'dashboard' },
       articleId: 'art-99',

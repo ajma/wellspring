@@ -170,6 +170,16 @@ export function checkRegexRulePermission(
   return null;
 }
 
+export function checkSavedSearchPermission(user: User): PlanLimitViolation | null {
+  const limits = getPlanLimits(user.plan);
+  if (limits.allowSavedSearches) return null;
+  return {
+    message: 'Saved searches & smart streams are available on the Pro plan.',
+    limitType: 'saved_searches',
+    requiredPlan: 'pro',
+  };
+}
+
 export async function checkDailyMobilizationLimit(
   db: D1Database,
   user: User,

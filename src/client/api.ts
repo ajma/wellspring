@@ -10,6 +10,7 @@ import type {
   Rule,
   RuleActions,
   RuleCondition,
+  SavedSearch,
   SidebarSnapshot,
   SortOrder,
   StreamTarget,
@@ -269,6 +270,25 @@ export const api = {
     }),
   deleteTag: (tagId: string) =>
     request<{ sidebar: SidebarSnapshot }>(`/api/tags/${tagId}`, { method: 'DELETE' }),
+
+  // Saved Searches / Smart Streams
+  createSavedSearch: (name: string, query: string) =>
+    request<{ savedSearch: SavedSearch | null; sidebar: SidebarSnapshot }>('/api/saved-searches', {
+      method: 'POST',
+      body: JSON.stringify({ name, query }),
+    }),
+  updateSavedSearch: (
+    id: string,
+    patch: { name?: string; query?: string; viewMode?: ViewMode | null }
+  ) =>
+    request<{ sidebar: SidebarSnapshot }>(`/api/saved-searches/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteSavedSearch: (id: string) =>
+    request<{ sidebar: SidebarSnapshot }>(`/api/saved-searches/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   // Rules
   getRules: () => request<{ rules: Rule[] }>('/api/rules'),

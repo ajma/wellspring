@@ -6,6 +6,7 @@ import { getArchiveCutoffMs, type RuleActions, type RuleCondition, type ViewMode
 import {
   checkRegexRulePermission,
   checkRuleLimit,
+  checkSavedSearchPermission,
   checkTagLimit,
   planLimitResponse,
 } from '../plan-guard';
@@ -327,4 +328,88 @@ rulesAndTagsRoutes.post('/rules/run', async (c) => {
   const matched = await applyRulesForUserArticles(c.env.DB, user.id, evalArticles);
   const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ evaluated: evalArticles.length, matched, sidebar });
+});
+
+// Saved Searches / Smart Streams CRUD (Pro)
+rulesAndTagsRoutes.post('/saved-searches', async (c) => {
+  const user = c.get('user');
+  const violation = checkSavedSearchPermission(user);
+  if (violation) {
+    return planLimitResponse(c, violation);
+  }
+
+  const body = await c.req
+    .json<{ name?: string; query?: string }>()
+    .catch(() => ({} as { name?: string; query?: string }));
+  const query = (body.query || '').trim();
+  const name = (body.name || query).trim().slice(0, 60);
+  if (!query) return c.json({ error: 'Search query is required.' }, 400);
+  if (!name) return c.json({ error: 'Smart stream name is required.' }, 400);
+
+  const existing = await c.env.DB.prepare(
+    'SELECT id FROM saved_searches WHERE user_id = ? AND name = ?'
+  )
+    .bind(user.id, name)
+    .first<{ id: string }>();
+
+  const id = existing?.id ?? generateId();
+  const now = Date.now();
+  if (existing) {
+    await c.env.DB.prepare('UPDATE saved_searches SET query = ? WHERE id = ? AND user_id = ?')
+      .bind(query, id, user.id)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      'INSERT INTO saved_searches (id, user_id, name, query, created_at) VALUES (?, ?, ?, ?, ?)'
+    )
+      .bind(id, user.id, name, query, now)
+      .run();
+  }
+
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const savedSearch = sidebar.savedSearches.find((s) => s.id === id) ?? null;
+  return c.json({ savedSearch, sidebar }, existing ? 200 : 201);
+});
+
+rulesAndTagsRoutes.patch('/saved-searches/:id', async (c) => {
+  const user = c.get('user');
+  const id = c.req.param('id');
+  const body = await c.req
+    .json<{ name?: string; query?: string; viewMode?: ViewMode | null }>()
+    .catch(() => ({} as { name?: string; query?: string; viewMode?: ViewMode | null }));
+
+  const sets: string[] = [];
+  const binds: unknown[] = [];
+  if (typeof body.name === 'string' && body.name.trim()) {
+    sets.push('name = ?');
+    binds.push(body.name.trim().slice(0, 60));
+  }
+  if (typeof body.query === 'string' && body.query.trim()) {
+    sets.push('query = ?');
+    binds.push(body.query.trim());
+  }
+  if ('viewMode' in body) {
+    sets.push('view_mode = ?');
+    binds.push(body.viewMode || null);
+  }
+
+  if (sets.length > 0) {
+    binds.push(id, user.id);
+    await c.env.DB.prepare(`UPDATE saved_searches SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`)
+      .bind(...binds)
+      .run();
+  }
+
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  return c.json({ sidebar });
+});
+
+rulesAndTagsRoutes.delete('/saved-searches/:id', async (c) => {
+  const user = c.get('user');
+  const id = c.req.param('id');
+  await c.env.DB.prepare('DELETE FROM saved_searches WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .run();
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  return c.json({ sidebar });
 });

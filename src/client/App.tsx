@@ -41,6 +41,7 @@ const EMPTY_SIDEBAR: SidebarSnapshot = {
   folders: [],
   subscriptions: [],
   tags: [],
+  savedSearches: [],
   counts: { allUnread: 0, starred: 0, readLater: 0, today: 0 },
 };
 
@@ -217,6 +218,9 @@ export const App: React.FC = () => {
     } else if (activeStream.type === 'tag') {
       const tag = sidebar.tags.find((t) => t.id === activeStream.id);
       if (tag?.viewMode) return tag.viewMode;
+    } else if (activeStream.type === 'saved_search') {
+      const ss = sidebar.savedSearches.find((s) => s.id === activeStream.id);
+      if (ss?.viewMode) return ss.viewMode;
     }
     return preferences.defaultView;
   }, [urlViewOverride, activeStream, sidebar, preferences.defaultView]);
@@ -317,6 +321,10 @@ export const App: React.FC = () => {
       case 'tag': {
         const t = sidebar.tags.find((x) => x.id === activeStream.id);
         return { streamTitle: t ? `# ${t.name}` : 'Tag', streamUnread: t?.articleCount };
+      }
+      case 'saved_search': {
+        const ss = sidebar.savedSearches.find((x) => x.id === activeStream.id);
+        return { streamTitle: ss ? ss.name : 'Smart Stream', streamUnread: ss?.unreadCount };
       }
     }
   }, [activeStream, sidebar]);
@@ -555,6 +563,15 @@ export const App: React.FC = () => {
           tags: prev.tags.map((t) => (t.id === activeStream.id ? { ...t, viewMode: mode } : t)),
         }));
         await api.updateTag(activeStream.id, { viewMode: mode }).catch(() => {});
+        return;
+      } else if (activeStream.type === 'saved_search') {
+        setSidebar((prev) => ({
+          ...prev,
+          savedSearches: prev.savedSearches.map((s) =>
+            s.id === activeStream.id ? { ...s, viewMode: mode } : s
+          ),
+        }));
+        await api.updateSavedSearch(activeStream.id, { viewMode: mode }).catch(() => {});
         return;
       }
 
@@ -1493,6 +1510,28 @@ export const App: React.FC = () => {
         setActiveStream({ type: 'all' });
       }
     },
+    onCreateSavedSearch: async (name: string, query: string) => {
+      try {
+        const res = await api.createSavedSearch(name, query);
+        setSidebar(res.sidebar);
+        if (res.savedSearch) {
+          setSearchInput('');
+          setDebouncedQuery('');
+          navigateToStream({ type: 'saved_search', id: res.savedSearch.id });
+          pushToast(`Saved smart stream "${res.savedSearch.name}"`);
+        }
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Failed to save smart stream');
+      }
+    },
+    onDeleteSavedSearch: async (id: string) => {
+      const res = await api.deleteSavedSearch(id);
+      setSidebar(res.sidebar);
+      if (activeStream.type === 'saved_search' && activeStream.id === id) {
+        setActiveStream({ type: 'all' });
+      }
+      pushToast('Removed smart stream');
+    },
     onOpenAddFeed: () => {
       setMobileSidebarOpen(false);
       setShowAddFeed(true);
@@ -1571,6 +1610,12 @@ export const App: React.FC = () => {
             pushToast(next === 'newest' ? 'Sort: Newest first' : 'Sort: Oldest first');
           }}
           onSearchChange={setSearchInput}
+          onSaveSearch={(query) => {
+            const name = window.prompt('Name this Smart Stream:', query);
+            if (name && name.trim()) {
+              void sidebarProps.onCreateSavedSearch(name.trim(), query);
+            }
+          }}
           onRefresh={() => void handleRefresh()}
           onMarkAllRead={() => void handleMarkAllRead()}
         />

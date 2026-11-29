@@ -91,6 +91,14 @@ export function buildSidebarNavItems(
     });
   }
 
+  for (const ss of sidebar.savedSearches) {
+    items.push({
+      key: `saved_search:${ss.id}`,
+      target: { type: 'saved_search', id: ss.id },
+      label: ss.name,
+    });
+  }
+
   for (const tag of sidebar.tags) {
     items.push({
       key: `tag:${tag.id}`,
@@ -146,6 +154,8 @@ interface SidebarProps {
   ) => Promise<void>;
   onDeleteSubscription: (subId: string) => Promise<void>;
   onDeleteTag: (tagId: string) => Promise<void>;
+  onCreateSavedSearch: (name: string, query: string) => Promise<void>;
+  onDeleteSavedSearch: (id: string) => Promise<void>;
   onOpenAddFeed: () => void;
   onOpenQuickAccess: () => void;
   onOpenRules: () => void;
@@ -173,6 +183,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onReorderSubscriptions,
   onDeleteSubscription,
   onDeleteTag,
+  onCreateSavedSearch,
+  onDeleteSavedSearch,
   onOpenAddFeed,
   onOpenQuickAccess,
   onOpenRules,
@@ -186,6 +198,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const [addingFolder, setAddingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [addingSearch, setAddingSearch] = useState(false);
+  const [newSearchName, setNewSearchName] = useState('');
+  const [newSearchQuery, setNewSearchQuery] = useState('');
   const [dragItem, setDragItem] = useState<DragItem | null>(null);
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const hoverExpandTimerRef = useRef<number | null>(null);
@@ -939,6 +954,125 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
         </div>
+
+        {/* Smart Streams / Saved Searches */}
+        {(sidebar.savedSearches.length > 0 || user.plan === 'pro') && (
+          <div>
+            <div className="px-2.5 mb-1 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                Smart Streams
+              </span>
+              <button
+                type="button"
+                onClick={() => setAddingSearch((v) => !v)}
+                title="New saved search (Pro)"
+                className="touch-icon-btn p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+
+            {addingSearch && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const q = newSearchQuery.trim();
+                  const n = (newSearchName.trim() || q).slice(0, 60);
+                  if (!q) return;
+                  await onCreateSavedSearch(n, q);
+                  setNewSearchName('');
+                  setNewSearchQuery('');
+                  setAddingSearch(false);
+                }}
+                className="px-2 pb-2 space-y-1.5"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={newSearchName}
+                  onChange={(e) => setNewSearchName(e.target.value)}
+                  placeholder="Stream name (optional)…"
+                  className="w-full px-2 py-1 text-xs rounded border outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    required
+                    value={newSearchQuery}
+                    onChange={(e) => setNewSearchQuery(e.target.value)}
+                    placeholder='Query (e.g. "cloudflare" sqlite)'
+                    className="flex-1 min-w-0 px-2 py-1 text-xs rounded border outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="px-2 py-1 rounded text-xs font-medium text-white cursor-pointer"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    Save
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {sidebar.savedSearches.length > 0 && (
+              <div className="space-y-0.5">
+                {sidebar.savedSearches.map((ss) => {
+                  const sKey = `saved_search:${ss.id}`;
+                  return (
+                    <div
+                      key={ss.id}
+                      style={rowStyle(sKey)}
+                      className="touch-row group w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between gap-1.5 text-[13.5px] md:text-[13px] hover:bg-[var(--bg-hover)]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectStream({ type: 'saved_search', id: ss.id })}
+                        title={`Query: ${ss.query}`}
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <Search className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                        <span className={`truncate ${ss.unreadCount > 0 ? 'font-medium' : ''}`}>
+                          {ss.name}
+                        </span>
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm(`Delete smart stream "${ss.name}"?`)) {
+                              void onDeleteSavedSearch(ss.id);
+                            }
+                          }}
+                          title="Delete smart stream"
+                          className="hidden group-hover:inline-flex p-1 rounded hover:text-[var(--danger)] cursor-pointer"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        {ss.unreadCount > 0 && (
+                          <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            {ss.unreadCount}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Tags */}
         {sidebar.tags.length > 0 && (

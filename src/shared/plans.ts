@@ -9,6 +9,7 @@ export interface PlanLimits {
   maxTags: number | null; // null = unlimited
   maxRules: number | null; // null = unlimited
   allowRegexRules: boolean;
+  allowSavedSearches: boolean;
   maxMobilizationsPerDay: number | null; // null = unlimited
   archiveWindowDays: number | null; // null = permanent
   retainSavedAfterUnsubscribe: boolean;
@@ -29,6 +30,7 @@ export type PlanLimitType =
   | 'tags'
   | 'rules'
   | 'regex_rules'
+  | 'saved_searches'
   | 'mobilizations_daily';
 
 export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
@@ -40,6 +42,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     maxTags: 5,
     maxRules: 1,
     allowRegexRules: false,
+    allowSavedSearches: false,
     maxMobilizationsPerDay: 10,
     archiveWindowDays: 30,
     retainSavedAfterUnsubscribe: false,
@@ -53,6 +56,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     maxTags: null,
     maxRules: 10,
     allowRegexRules: true,
+    allowSavedSearches: false,
     maxMobilizationsPerDay: null,
     archiveWindowDays: 365,
     retainSavedAfterUnsubscribe: true,
@@ -66,6 +70,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     maxTags: null,
     maxRules: null,
     allowRegexRules: true,
+    allowSavedSearches: true,
     maxMobilizationsPerDay: null,
     archiveWindowDays: null, // permanent
     retainSavedAfterUnsubscribe: true,

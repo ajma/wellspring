@@ -12,6 +12,7 @@ import {
   Newspaper,
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
+  BookmarkPlus,
   X,
 } from 'lucide-react';
 import type { FilterMode, SortOrder, ViewMode } from '../../shared/types';
@@ -31,6 +32,7 @@ interface TopBarProps {
   onChangeFilter: (filter: FilterMode) => void;
   onToggleSort: () => void;
   onSearchChange: (value: string) => void;
+  onSaveSearch?: (query: string) => void;
   onRefresh: () => void;
   onMarkAllRead: () => void;
 }
@@ -64,6 +66,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeFilter,
   onToggleSort,
   onSearchChange,
+  onSaveSearch,
   onRefresh,
   onMarkAllRead,
 }) => {
@@ -141,6 +144,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                 </button>
               )}
             </div>
+          )}
+
+          {!isDashboard && searchQuery.trim() && onSaveSearch && (
+            <button
+              type="button"
+              onClick={() => onSaveSearch(searchQuery.trim())}
+              title="Pin as Smart Stream (Pro)"
+              className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--accent)' }}
+            >
+              <BookmarkPlus className="w-4 h-4" />
+              <span className="hidden xl:inline">Save</span>
+            </button>
           )}
 
           {/* Mobile Search toggle */}
@@ -300,6 +316,17 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             )}
           </div>
+          {searchQuery.trim() && onSaveSearch && (
+            <button
+              type="button"
+              onClick={() => onSaveSearch(searchQuery.trim())}
+              title="Pin as Smart Stream (Pro)"
+              className="touch-icon-btn p-2 rounded-md border cursor-pointer"
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--accent)', backgroundColor: 'var(--bg-canvas)' }}
+            >
+              <BookmarkPlus className="w-[18px] h-[18px]" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

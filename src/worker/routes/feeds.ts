@@ -9,12 +9,14 @@ import {
   getPlanLimits,
   type Folder,
   type PlanTier,
+  type SavedSearch,
   type SidebarSnapshot,
   type Subscription,
   type Tag,
   type User,
   type ViewMode,
 } from '../../shared/types';
+import { buildFtsQuery } from '../search';
 import {
   checkFeedLimit,
   checkFolderLimit,
@@ -87,7 +89,7 @@ export async function getSidebarSnapshot(
         )
         .bind(userId);
 
-  const [foldersRes, subsRes, unreadByFeedRes, tagsRes, savedCountsRes, todayCountRes] = await Promise.all([
+  const [foldersRes, subsRes, unreadByFeedRes, tagsRes, savedSearchesRes, savedCountsRes, todayCountRes] = await Promise.all([
     db
       .prepare(
         `SELECT id, name, sort_order, collapsed, view_mode
@@ -151,6 +153,21 @@ export async function getSidebarSnapshot(
       view_mode: string | null;
       article_count: number;
     }>(),
+    db
+      .prepare(
+        `SELECT id, name, query, view_mode, created_at
+         FROM saved_searches
+         WHERE user_id = ?
+         ORDER BY name ASC`
+      )
+      .bind(userId)
+      .all<{
+        id: string;
+        name: string;
+        query: string;
+        view_mode: string | null;
+        created_at: number;
+      }>(),
     savedCountsQuery.first<{ starred_count: number; read_later_count: number }>(),
     db
       .prepare(
@@ -215,10 +232,49 @@ export async function getSidebarSnapshot(
     articleCount: Number(t.article_count || 0),
   }));
 
+  const rawSavedSearches = savedSearchesRes.results ?? [];
+  const savedSearches: SavedSearch[] = await Promise.all(
+    rawSavedSearches.map(async (ss) => {
+      const ftsQuery = buildFtsQuery(ss.query);
+      const pattern = `%${ss.query.toLowerCase()}%`;
+      let cnt = 0;
+      if (ftsQuery) {
+        const binds: unknown[] =
+          archiveCutoff !== null
+            ? [userId, userId, ftsQuery, pattern, archiveCutoff]
+            : [userId, userId, ftsQuery, pattern];
+        const row = await db
+          .prepare(
+            `SELECT COUNT(*) AS cnt
+             FROM articles a
+             JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+             JOIN feeds f ON f.id = a.feed_id
+             LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+             WHERE ${EFFECTIVE_IS_READ_SQL} = 0
+               AND COALESCE(ua.is_muted, 0) = 0
+               AND (a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?) OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)
+               ${unreadWhere}`
+          )
+          .bind(...binds)
+          .first<{ cnt: number }>();
+        cnt = Number(row?.cnt || 0);
+      }
+      return {
+        id: ss.id,
+        name: ss.name,
+        query: ss.query,
+        viewMode: (ss.view_mode as ViewMode | null) || null,
+        unreadCount: cnt,
+        createdAt: ss.created_at,
+      };
+    })
+  );
+
   return {
     folders,
     subscriptions,
     tags,
+    savedSearches,
     counts: {
       allUnread,
       starred: Number(savedCountsRes?.starred_count || 0),

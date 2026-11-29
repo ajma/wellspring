@@ -120,7 +120,7 @@ const COMPARISON_SECTIONS: ComparisonSection[] = [
         feature: 'Saved searches & smart streams',
         free: false,
         plus: false,
-        pro: { text: 'Unlimited', soon: true },
+        pro: 'Unlimited',
       },
       {
         feature: 'Full-text article mobilizer',

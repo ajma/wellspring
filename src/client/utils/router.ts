@@ -57,6 +57,11 @@ export function parseReaderUrl(pathname: string, search: string): ParsedReaderUr
       if (segments[2] === 'article' && segments[3]) {
         articleId = segments[3];
       }
+    } else if (first === 'search' && segments[1]) {
+      stream = { type: 'saved_search', id: segments[1] };
+      if (segments[2] === 'article' && segments[3]) {
+        articleId = segments[3];
+      }
     }
   }
 
@@ -107,6 +112,9 @@ export function buildReaderUrl(params: {
       break;
     case 'tag':
       path = `/tag/${encodeURIComponent(params.stream.id)}`;
+      break;
+    case 'saved_search':
+      path = `/search/${encodeURIComponent(params.stream.id)}`;
       break;
   }
 
