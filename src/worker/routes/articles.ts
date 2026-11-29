@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { AppContext } from '../env';
 import { requireAuth } from '../auth';
 import { fetchAndMobilizeUrl } from '../mobilizer';
+import { buildFtsQuery } from '../search';
 import type { Article } from '../../shared/types';
 
 export const articleRoutes = new Hono<AppContext>();
@@ -60,9 +61,19 @@ articleRoutes.get('/', async (c) => {
   }
 
   if (q) {
+    const ftsQuery = buildFtsQuery(q);
     const pattern = `%${q.toLowerCase()}%`;
-    where.push('(LOWER(a.title) LIKE ? OR LOWER(COALESCE(a.summary, \'\')) LIKE ? OR LOWER(COALESCE(a.author, \'\')) LIKE ? OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)');
-    binds.push(pattern, pattern, pattern, pattern);
+    if (ftsQuery) {
+      where.push(
+        '(a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?) OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
+      );
+      binds.push(ftsQuery, pattern);
+    } else {
+      where.push(
+        '(LOWER(a.title) LIKE ? OR LOWER(COALESCE(a.summary, \'\')) LIKE ? OR LOWER(COALESCE(a.author, \'\')) LIKE ? OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
+      );
+      binds.push(pattern, pattern, pattern, pattern);
+    }
   }
 
   const orderDir = sort === 'oldest' ? 'ASC' : 'DESC';
