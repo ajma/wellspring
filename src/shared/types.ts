@@ -1,0 +1,194 @@
+export type ViewMode = 'list' | 'expanded' | 'column' | 'card' | 'magazine';
+export type ListDensity = 'comfort' | 'compact' | 'ultra';
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type FontFamily = 'sans' | 'serif';
+export type SortOrder = 'newest' | 'oldest';
+export type FilterMode = 'unread' | 'all';
+
+export interface UserPreferences {
+  defaultView: ViewMode;
+  listDensity: ListDensity;
+  theme: ThemeMode;
+  fontSize: number; // px, default 16 (range 13-22)
+  fontFamily: FontFamily;
+  markReadOnOpen: boolean;
+  sortOrder: SortOrder;
+  filterMode: FilterMode;
+  sidebarFilterMode: FilterMode;
+  sidebarCollapsed: boolean;
+  columnListWidth: number;
+}
+
+export const DEFAULT_PREFERENCES: UserPreferences = {
+  defaultView: 'list',
+  listDensity: 'comfort',
+  theme: 'light',
+  fontSize: 16,
+  fontFamily: 'sans',
+  markReadOnOpen: true,
+  sortOrder: 'newest',
+  filterMode: 'unread',
+  sidebarFilterMode: 'all',
+  sidebarCollapsed: false,
+  columnListWidth: 400,
+};
+
+export interface User {
+  id: string;
+  email: string;
+  username: string;
+  preferences: UserPreferences;
+  createdAt: number;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  sortOrder: number;
+  collapsed: boolean;
+  viewMode: ViewMode | null;
+  unreadCount: number;
+}
+
+export interface Subscription {
+  id: string;
+  feedId: string;
+  folderId: string | null;
+  title: string;
+  customTitle: string | null;
+  url: string;
+  siteUrl: string | null;
+  description: string | null;
+  iconUrl: string | null;
+  viewMode: ViewMode | null;
+  sortOrder: number;
+  lastFetchedAt: number | null;
+  lastError: string | null;
+  unreadCount: number;
+}
+
+export interface Tag {
+  id: string;
+  name: string;
+  color: string;
+  viewMode: ViewMode | null;
+  articleCount: number;
+}
+
+export interface Article {
+  id: string;
+  feedId: string;
+  feedTitle: string;
+  feedIconUrl: string | null;
+  feedSiteUrl: string | null;
+  folderId: string | null;
+  url: string;
+  title: string;
+  author: string | null;
+  summary: string;
+  contentHtml: string;
+  fullContentHtml: string | null;
+  thumbnailUrl: string | null;
+  publishedAt: number;
+  isRead: boolean;
+  isStarred: boolean;
+  isReadLater: boolean;
+  isMuted: boolean;
+  tags: Array<{ id: string; name: string; color: string }>;
+}
+
+export type StreamTarget =
+  | { type: 'dashboard' }
+  | { type: 'all' }
+  | { type: 'starred' }
+  | { type: 'read_later' }
+  | { type: 'folder'; id: string }
+  | { type: 'feed'; id: string }
+  | { type: 'tag'; id: string };
+
+export type RuleField = 'title' | 'content' | 'author' | 'url';
+export type RuleOperator = 'contains' | 'not_contains' | 'equals' | 'regex';
+
+export interface RuleCondition {
+  field: RuleField;
+  operator: RuleOperator;
+  value: string;
+}
+
+export interface RuleActions {
+  markRead?: boolean;
+  star?: boolean;
+  mute?: boolean;
+  addTagId?: string | null;
+}
+
+export interface Rule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  scopeType: 'all' | 'folder' | 'feed';
+  scopeId: string | null;
+  matchMode: 'all' | 'any';
+  conditions: RuleCondition[];
+  actions: RuleActions;
+  matchesCount: number;
+  createdAt: number;
+}
+
+export interface SidebarSnapshot {
+  folders: Folder[];
+  subscriptions: Subscription[];
+  tags: Tag[];
+  counts: {
+    allUnread: number;
+    starred: number;
+    readLater: number;
+    today: number;
+  };
+}
+
+export interface StarterFeed {
+  title: string;
+  url: string;
+  folder: string;
+  description: string;
+}
+
+export const STARTER_FEEDS: StarterFeed[] = [
+  {
+    title: 'Hacker News (Front Page)',
+    url: 'https://hnrss.org/frontpage',
+    folder: 'Tech & Engineering',
+    description: 'Top stories from Hacker News',
+  },
+  {
+    title: 'Cloudflare Blog',
+    url: 'https://blog.cloudflare.com/rss/',
+    folder: 'Tech & Engineering',
+    description: 'Networking, Workers, security, and internet infrastructure',
+  },
+  {
+    title: 'Lobsters',
+    url: 'https://lobste.rs/rss',
+    folder: 'Tech & Engineering',
+    description: 'Computing-focused community link aggregator',
+  },
+  {
+    title: 'Ars Technica',
+    url: 'https://feeds.arstechnica.com/arstechnica/index',
+    folder: 'News & Analysis',
+    description: 'In-depth technology, science, and policy reporting',
+  },
+  {
+    title: 'The Verge',
+    url: 'https://www.theverge.com/rss/index.xml',
+    folder: 'News & Analysis',
+    description: 'Technology, culture, and product journalism',
+  },
+  {
+    title: 'Smashing Magazine',
+    url: 'https://www.smashingmagazine.com/feed/',
+    folder: 'Design & Web',
+    description: 'Web design, CSS, UX, and frontend engineering',
+  },
+];
