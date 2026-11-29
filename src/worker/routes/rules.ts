@@ -4,6 +4,7 @@ import { generateId, requireAuth } from '../auth';
 import { applyRulesForUserArticles, mapDbRule, type RuleEvalArticle } from '../rules';
 import type { RuleActions, RuleCondition, ViewMode } from '../../shared/types';
 import { getSidebarSnapshot } from './feeds';
+import { EFFECTIVE_IS_READ_SQL } from './articles';
 
 export const rulesAndTagsRoutes = new Hono<AppContext>();
 
@@ -268,7 +269,7 @@ rulesAndTagsRoutes.post('/rules/run', async (c) => {
      FROM articles a
      JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
      LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
-     WHERE COALESCE(ua.is_read, 0) = 0 AND COALESCE(ua.is_muted, 0) = 0
+     WHERE ${EFFECTIVE_IS_READ_SQL} = 0 AND COALESCE(ua.is_muted, 0) = 0
      ORDER BY a.published_at DESC
      LIMIT 400`
   )

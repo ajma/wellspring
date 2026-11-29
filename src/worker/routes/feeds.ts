@@ -4,6 +4,7 @@ import { generateId, requireAuth } from '../auth';
 import { refreshFeedById, resolveAndFetchFeed, runWithConcurrency, upsertFeedAndArticles } from '../feeds-service';
 import { generateOpml, parseOpml } from '../opml';
 import { STARTER_FEEDS, type Folder, type SidebarSnapshot, type Subscription, type Tag, type ViewMode } from '../../shared/types';
+import { EFFECTIVE_IS_READ_SQL } from './articles';
 
 export const feedRoutes = new Hono<AppContext>();
 
@@ -62,7 +63,7 @@ export async function getSidebarSnapshot(db: D1Database, userId: string): Promis
          JOIN articles a ON a.feed_id = s.feed_id
          LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = s.user_id
          WHERE s.user_id = ?
-           AND COALESCE(ua.is_read, 0) = 0
+           AND ${EFFECTIVE_IS_READ_SQL} = 0
            AND COALESCE(ua.is_muted, 0) = 0
          GROUP BY a.feed_id`
       )

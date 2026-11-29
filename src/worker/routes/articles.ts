@@ -6,6 +6,14 @@ import type { Article } from '../../shared/types';
 
 export const articleRoutes = new Hono<AppContext>();
 
+/**
+ * Computes whether an article is effectively read for a user:
+ * explicit user_articles.is_read takes precedence (allowing "keep unread" on older items),
+ * otherwise falls back to the per-subscription marked_all_read_at watermark.
+ */
+export const EFFECTIVE_IS_READ_SQL =
+  'COALESCE(ua.is_read, CASE WHEN s.marked_all_read_at IS NOT NULL AND a.published_at <= s.marked_all_read_at THEN 1 ELSE 0 END)';
+
 articleRoutes.use('*', requireAuth);
 
 articleRoutes.get('/', async (c) => {
@@ -28,7 +36,7 @@ articleRoutes.get('/', async (c) => {
   } else {
     where.push('COALESCE(ua.is_muted, 0) = 0');
     if (filter === 'unread' && streamType !== 'tag') {
-      where.push('COALESCE(ua.is_read, 0) = 0');
+      where.push(`${EFFECTIVE_IS_READ_SQL} = 0`);
     }
   }
 
@@ -47,7 +55,7 @@ articleRoutes.get('/', async (c) => {
     );
     binds.push(user.id, streamId);
     if (filter === 'unread') {
-      where.push('COALESCE(ua.is_read, 0) = 0');
+      where.push(`${EFFECTIVE_IS_READ_SQL} = 0`);
     }
   }
 
@@ -67,7 +75,7 @@ articleRoutes.get('/', async (c) => {
       f.icon_url AS feed_icon_url,
       f.site_url AS feed_site_url,
       s.folder_id,
-      COALESCE(ua.is_read, 0) AS is_read,
+      ${EFFECTIVE_IS_READ_SQL} AS is_read,
       COALESCE(ua.is_starred, 0) AS is_starred,
       COALESCE(ua.is_read_later, 0) AS is_read_later,
       COALESCE(ua.is_muted, 0) AS is_muted
@@ -166,7 +174,7 @@ articleRoutes.get('/:id', async (c) => {
        f.icon_url AS feed_icon_url,
        f.site_url AS feed_site_url,
        s.folder_id,
-       COALESCE(ua.is_read, 0) AS is_read,
+       ${EFFECTIVE_IS_READ_SQL} AS is_read,
        COALESCE(ua.is_starred, 0) AS is_starred,
        COALESCE(ua.is_read_later, 0) AS is_read_later,
        COALESCE(ua.is_muted, 0) AS is_muted
@@ -262,13 +270,25 @@ articleRoutes.post('/:id/star', async (c) => {
   const now = Date.now();
 
   await c.env.DB.prepare(
-    `INSERT INTO user_articles (user_id, article_id, is_starred, starred_at)
-     VALUES (?, ?, ?, ?)
+    `INSERT INTO user_articles (user_id, article_id, is_read, is_starred, starred_at)
+     VALUES (
+       ?,
+       ?,
+       COALESCE(
+         (SELECT CASE WHEN s.marked_all_read_at IS NOT NULL AND a.published_at <= s.marked_all_read_at THEN 1 ELSE 0 END
+          FROM articles a
+          JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+          WHERE a.id = ?),
+         0
+       ),
+       ?,
+       ?
+     )
      ON CONFLICT(user_id, article_id) DO UPDATE SET
        is_starred = excluded.is_starred,
        starred_at = CASE WHEN excluded.is_starred = 1 THEN excluded.starred_at ELSE NULL END`
   )
-    .bind(user.id, articleId, isStarred, isStarred ? now : null)
+    .bind(user.id, articleId, user.id, articleId, isStarred, isStarred ? now : null)
     .run();
 
   return c.json({ ok: true, isStarred: Boolean(isStarred) });
@@ -282,13 +302,25 @@ articleRoutes.post('/:id/read-later', async (c) => {
   const now = Date.now();
 
   await c.env.DB.prepare(
-    `INSERT INTO user_articles (user_id, article_id, is_read_later, read_later_at)
-     VALUES (?, ?, ?, ?)
+    `INSERT INTO user_articles (user_id, article_id, is_read, is_read_later, read_later_at)
+     VALUES (
+       ?,
+       ?,
+       COALESCE(
+         (SELECT CASE WHEN s.marked_all_read_at IS NOT NULL AND a.published_at <= s.marked_all_read_at THEN 1 ELSE 0 END
+          FROM articles a
+          JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+          WHERE a.id = ?),
+         0
+       ),
+       ?,
+       ?
+     )
      ON CONFLICT(user_id, article_id) DO UPDATE SET
        is_read_later = excluded.is_read_later,
        read_later_at = CASE WHEN excluded.is_read_later = 1 THEN excluded.read_later_at ELSE NULL END`
   )
-    .bind(user.id, articleId, isReadLater, isReadLater ? now : null)
+    .bind(user.id, articleId, user.id, articleId, isReadLater, isReadLater ? now : null)
     .run();
 
   return c.json({ ok: true, isReadLater: Boolean(isReadLater) });
@@ -330,16 +362,74 @@ articleRoutes.post('/mark-all-read', async (c) => {
   const streamId = body.streamId || '';
   const now = Date.now();
 
+  // For subscription-scoped streams (all, dashboard, folder, feed), advance the
+  // O(1) marked_all_read_at watermark instead of inserting user_articles rows for every article.
+  if (streamType === 'all' || streamType === 'dashboard' || streamType === 'folder' || streamType === 'feed') {
+    const cutoff = body.olderThanMs ?? now;
+    const subWhere: string[] = ['user_id = ?'];
+    const subBinds: unknown[] = [user.id];
+    const scopeWhere: string[] = ['s.user_id = ?'];
+    const scopeBinds: unknown[] = [user.id];
+
+    if (streamType === 'folder' && streamId) {
+      subWhere.push('folder_id = ?');
+      subBinds.push(streamId);
+      scopeWhere.push('s.folder_id = ?');
+      scopeBinds.push(streamId);
+    } else if (streamType === 'feed' && streamId) {
+      subWhere.push('feed_id = ?');
+      subBinds.push(streamId);
+      scopeWhere.push('s.feed_id = ?');
+      scopeBinds.push(streamId);
+    }
+
+    const stmts: D1PreparedStatement[] = [
+      // 1. Advance the watermark on matching subscription(s)
+      c.env.DB.prepare(
+        `UPDATE subscriptions
+         SET marked_all_read_at = MAX(COALESCE(marked_all_read_at, 0), ?)
+         WHERE ${subWhere.join(' AND ')}`
+      ).bind(cutoff, ...subBinds),
+      // 2. Flip any existing explicit is_read = 0 overrides (e.g. "keep unread" or starred-while-unread)
+      c.env.DB.prepare(
+        `UPDATE user_articles
+         SET is_read = 1, read_at = COALESCE(read_at, ?)
+         WHERE user_id = ?
+           AND is_read = 0
+           AND article_id IN (
+             SELECT a.id
+             FROM articles a
+             JOIN subscriptions s ON s.feed_id = a.feed_id
+             WHERE ${scopeWhere.join(' AND ')} AND a.published_at <= ?
+           )`
+      ).bind(now, user.id, ...scopeBinds, cutoff),
+    ];
+
+    // 3. Cover rare future-dated RSS items (> now) without pushing the watermark into the future
+    if (!body.olderThanMs) {
+      stmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO user_articles (user_id, article_id, is_read, read_at)
+           SELECT ?, a.id, 1, ?
+           FROM articles a
+           JOIN subscriptions s ON s.feed_id = a.feed_id
+           WHERE ${scopeWhere.join(' AND ')} AND a.published_at > ?
+           ON CONFLICT(user_id, article_id) DO UPDATE SET
+             is_read = 1,
+             read_at = COALESCE(user_articles.read_at, excluded.read_at)`
+        ).bind(user.id, now, ...scopeBinds, now)
+      );
+    }
+
+    await c.env.DB.batch(stmts);
+    return c.json({ ok: true });
+  }
+
+  // Scoped virtual streams (tag, starred, read_later) operate on explicit subsets
   const where: string[] = ['s.user_id = ?'];
   const binds: unknown[] = [user.id, now, user.id];
 
-  if (streamType === 'folder' && streamId) {
-    where.push('s.folder_id = ?');
-    binds.push(streamId);
-  } else if (streamType === 'feed' && streamId) {
-    where.push('a.feed_id = ?');
-    binds.push(streamId);
-  } else if (streamType === 'tag' && streamId) {
+  if (streamType === 'tag' && streamId) {
     where.push(
       'EXISTS (SELECT 1 FROM article_tags at2 WHERE at2.article_id = a.id AND at2.user_id = ? AND at2.tag_id = ?)'
     );
