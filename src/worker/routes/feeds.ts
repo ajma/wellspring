@@ -12,7 +12,7 @@ feedRoutes.use('*', requireAuth);
 export async function getSidebarSnapshot(db: D1Database, userId: string): Promise<SidebarSnapshot> {
   const todayStart = Date.now() - 24 * 60 * 60 * 1000;
 
-  const [foldersRes, subsRes, tagsRes, countsRes] = await Promise.all([
+  const [foldersRes, subsRes, unreadByFeedRes, tagsRes, savedCountsRes, todayCountRes] = await Promise.all([
     db
       .prepare(
         `SELECT id, name, sort_order, collapsed, view_mode
@@ -33,15 +33,7 @@ export async function getSidebarSnapshot(db: D1Database, userId: string): Promis
         `SELECT
            s.id, s.feed_id, s.folder_id, s.custom_title, s.view_mode, s.sort_order,
            f.title AS feed_title, f.url, f.site_url, f.description, f.icon_url,
-           f.last_fetched_at, f.last_error,
-           (
-             SELECT COUNT(*)
-             FROM articles a
-             LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = s.user_id
-             WHERE a.feed_id = s.feed_id
-               AND COALESCE(ua.is_read, 0) = 0
-               AND COALESCE(ua.is_muted, 0) = 0
-           ) AS unread_count
+           f.last_fetched_at, f.last_error
          FROM subscriptions s
          JOIN feeds f ON f.id = s.feed_id
          WHERE s.user_id = ?
@@ -62,14 +54,27 @@ export async function getSidebarSnapshot(db: D1Database, userId: string): Promis
         icon_url: string | null;
         last_fetched_at: number | null;
         last_error: string | null;
-        unread_count: number;
       }>(),
     db
       .prepare(
-        `SELECT t.id, t.name, t.color, t.view_mode,
-           (SELECT COUNT(*) FROM article_tags at WHERE at.tag_id = t.id AND at.user_id = t.user_id) AS article_count
+        `SELECT a.feed_id, COUNT(*) AS unread_count
+         FROM subscriptions s
+         JOIN articles a ON a.feed_id = s.feed_id
+         LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = s.user_id
+         WHERE s.user_id = ?
+           AND COALESCE(ua.is_read, 0) = 0
+           AND COALESCE(ua.is_muted, 0) = 0
+         GROUP BY a.feed_id`
+      )
+      .bind(userId)
+      .all<{ feed_id: string; unread_count: number }>(),
+    db
+      .prepare(
+        `SELECT t.id, t.name, t.color, t.view_mode, COUNT(at.article_id) AS article_count
          FROM tags t
+         LEFT JOIN article_tags at ON at.tag_id = t.id AND at.user_id = t.user_id
          WHERE t.user_id = ?
+         GROUP BY t.id
          ORDER BY t.name ASC`
       )
       .bind(userId)
@@ -83,55 +88,53 @@ export async function getSidebarSnapshot(db: D1Database, userId: string): Promis
     db
       .prepare(
         `SELECT
-           (
-             SELECT COUNT(*)
-             FROM articles a
-             JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
-             LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
-             WHERE COALESCE(ua.is_read, 0) = 0 AND COALESCE(ua.is_muted, 0) = 0
-           ) AS all_unread,
-           (
-             SELECT COUNT(*)
-             FROM user_articles ua
-             JOIN articles a ON a.id = ua.article_id
-             JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ua.user_id
-             WHERE ua.user_id = ? AND ua.is_starred = 1
-           ) AS starred_count,
-           (
-             SELECT COUNT(*)
-             FROM user_articles ua
-             JOIN articles a ON a.id = ua.article_id
-             JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ua.user_id
-             WHERE ua.user_id = ? AND ua.is_read_later = 1
-           ) AS read_later_count,
-           (
-             SELECT COUNT(*)
-             FROM articles a
-             JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
-             LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
-             WHERE a.published_at >= ? AND COALESCE(ua.is_muted, 0) = 0
-           ) AS today_count`
+           COALESCE(SUM(CASE WHEN ua.is_starred = 1 THEN 1 ELSE 0 END), 0) AS starred_count,
+           COALESCE(SUM(CASE WHEN ua.is_read_later = 1 THEN 1 ELSE 0 END), 0) AS read_later_count
+         FROM user_articles ua
+         JOIN articles a ON a.id = ua.article_id
+         JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ua.user_id
+         WHERE ua.user_id = ? AND (ua.is_starred = 1 OR ua.is_read_later = 1)`
       )
-      .bind(userId, userId, userId, userId, userId, userId, todayStart)
-      .first<{ all_unread: number; starred_count: number; read_later_count: number; today_count: number }>(),
+      .bind(userId)
+      .first<{ starred_count: number; read_later_count: number }>(),
+    db
+      .prepare(
+        `SELECT COUNT(*) AS today_count
+         FROM articles a
+         JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+         LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+         WHERE a.published_at >= ? AND COALESCE(ua.is_muted, 0) = 0`
+      )
+      .bind(userId, userId, todayStart)
+      .first<{ today_count: number }>(),
   ]);
 
-  const subscriptions: Subscription[] = (subsRes.results ?? []).map((r) => ({
-    id: r.id,
-    feedId: r.feed_id,
-    folderId: r.folder_id,
-    title: r.custom_title || r.feed_title,
-    customTitle: r.custom_title,
-    url: r.url,
-    siteUrl: r.site_url,
-    description: r.description,
-    iconUrl: r.icon_url,
-    viewMode: (r.view_mode as ViewMode | null) || null,
-    sortOrder: Number(r.sort_order || 0),
-    lastFetchedAt: r.last_fetched_at,
-    lastError: r.last_error,
-    unreadCount: Number(r.unread_count || 0),
-  }));
+  const unreadByFeed = new Map<string, number>();
+  for (const row of unreadByFeedRes.results ?? []) {
+    unreadByFeed.set(row.feed_id, Number(row.unread_count || 0));
+  }
+
+  let allUnread = 0;
+  const subscriptions: Subscription[] = (subsRes.results ?? []).map((r) => {
+    const unreadCount = unreadByFeed.get(r.feed_id) ?? 0;
+    allUnread += unreadCount;
+    return {
+      id: r.id,
+      feedId: r.feed_id,
+      folderId: r.folder_id,
+      title: r.custom_title || r.feed_title,
+      customTitle: r.custom_title,
+      url: r.url,
+      siteUrl: r.site_url,
+      description: r.description,
+      iconUrl: r.icon_url,
+      viewMode: (r.view_mode as ViewMode | null) || null,
+      sortOrder: Number(r.sort_order || 0),
+      lastFetchedAt: r.last_fetched_at,
+      lastError: r.last_error,
+      unreadCount,
+    };
+  });
 
   const folderUnread = new Map<string, number>();
   for (const sub of subscriptions) {
@@ -162,10 +165,10 @@ export async function getSidebarSnapshot(db: D1Database, userId: string): Promis
     subscriptions,
     tags,
     counts: {
-      allUnread: Number(countsRes?.all_unread || 0),
-      starred: Number(countsRes?.starred_count || 0),
-      readLater: Number(countsRes?.read_later_count || 0),
-      today: Number(countsRes?.today_count || 0),
+      allUnread,
+      starred: Number(savedCountsRes?.starred_count || 0),
+      readLater: Number(savedCountsRes?.read_later_count || 0),
+      today: Number(todayCountRes?.today_count || 0),
     },
   };
 }
