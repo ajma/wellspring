@@ -23,6 +23,7 @@ import {
 } from '../../shared/types';
 import { checkFeverApiPermission, getUserPlanUsage, planLimitResponse } from '../plan-guard';
 import { computeFeverApiKey } from '../md5';
+import { DORMANT_USER_THRESHOLD_MS, wakeUserFeeds } from '../feeds-service';
 
 export const authRoutes = new Hono<AppContext>();
 
@@ -55,10 +56,10 @@ authRoutes.post('/register', async (c) => {
   const isAdmin = isEmailInAdminAllowlist(email, c.env.ADMIN_EMAILS);
 
   await c.env.DB.prepare(
-    `INSERT INTO users (id, email, username, password_hash, password_salt, is_admin, preferences_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO users (id, email, username, password_hash, password_salt, is_admin, preferences_json, last_active_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
-    .bind(id, email, username, hash, salt, isAdmin ? 1 : 0, preferencesJson, now)
+    .bind(id, email, username, hash, salt, isAdmin ? 1 : 0, preferencesJson, now, now)
     .run();
 
   await createSession(c, id);
@@ -92,7 +93,7 @@ authRoutes.post('/login', async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    'SELECT id, email, username, password_hash, password_salt, is_admin, plan, plan_status, plan_expires_at, preferences_json, created_at FROM users WHERE email = ?'
+    'SELECT id, email, username, password_hash, password_salt, is_admin, plan, plan_status, plan_expires_at, preferences_json, last_active_at, created_at FROM users WHERE email = ?'
   )
     .bind(email)
     .first<{
@@ -106,6 +107,7 @@ authRoutes.post('/login', async (c) => {
       plan_status: string;
       plan_expires_at: number | null;
       preferences_json: string;
+      last_active_at: number | null;
       created_at: number;
     }>();
 
@@ -118,6 +120,13 @@ authRoutes.post('/login', async (c) => {
     return c.json({ error: 'Invalid email or password.' }, 401);
   }
 
+  const now = Date.now();
+  const effectivePlan = resolveEffectivePlan(row.plan, row.plan_status, row.plan_expires_at, now);
+  await c.env.DB.prepare('UPDATE users SET last_active_at = ? WHERE id = ?').bind(now, row.id).run();
+  if (row.last_active_at === null || now - row.last_active_at >= DORMANT_USER_THRESHOLD_MS) {
+    await wakeUserFeeds(c.env.DB, row.id, getPlanLimits(effectivePlan).cronPollIntervalMs, now);
+  }
+
   await createSession(c, row.id);
 
   return c.json({
@@ -126,7 +135,7 @@ authRoutes.post('/login', async (c) => {
       email: row.email,
       username: row.username,
       isAdmin: Boolean(row.is_admin) || isEmailInAdminAllowlist(row.email, c.env.ADMIN_EMAILS),
-      plan: resolveEffectivePlan(row.plan, row.plan_status, row.plan_expires_at),
+      plan: effectivePlan,
       planStatus: normalizePlanStatus(row.plan_status),
       planExpiresAt: row.plan_expires_at,
       preferences: parsePreferences(row.preferences_json),

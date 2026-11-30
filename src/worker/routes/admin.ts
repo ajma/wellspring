@@ -31,6 +31,7 @@ adminRoutes.get('/overview', async (c) => {
     articleStats,
     tableStats,
     failingRes,
+    backedOffRes,
     storageFeedsRes,
     popularFeedsRes,
   ] = await Promise.all([
@@ -62,14 +63,20 @@ adminRoutes.get('/overview', async (c) => {
          COUNT(*) AS total,
          COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id) THEN 1 ELSE 0 END), 0) AS subscribed,
          COALESCE(SUM(CASE WHEN last_error IS NOT NULL THEN 1 ELSE 0 END), 0) AS failing,
-         COALESCE(SUM(CASE WHEN last_fetched_at IS NULL THEN 1 ELSE 0 END), 0) AS unfetched
+         COALESCE(SUM(CASE WHEN last_fetched_at IS NULL THEN 1 ELSE 0 END), 0) AS unfetched,
+         COALESCE(SUM(CASE WHEN last_error IS NULL AND consecutive_unchanged >= 2 AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id) THEN 1 ELSE 0 END), 0) AS backed_off,
+         COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = feeds.id) AND (last_fetched_at IS NULL OR next_fetch_at IS NULL OR next_fetch_at <= ?) THEN 1 ELSE 0 END), 0) AS due_now
        FROM feeds`
-    ).first<{
-      total: number;
-      subscribed: number;
-      failing: number;
-      unfetched: number;
-    }>(),
+    )
+      .bind(now)
+      .first<{
+        total: number;
+        subscribed: number;
+        failing: number;
+        unfetched: number;
+        backed_off: number;
+        due_now: number;
+      }>(),
     c.env.DB.prepare(
       `SELECT
          COUNT(*) AS total,
@@ -113,6 +120,7 @@ adminRoutes.get('/overview', async (c) => {
     c.env.DB.prepare(
       `SELECT
          f.id, f.title, f.url, f.last_fetched_at, f.last_error,
+         f.consecutive_unchanged, f.consecutive_errors, f.last_article_at, f.next_fetch_at,
          (SELECT COUNT(*) FROM subscriptions s WHERE s.feed_id = f.id) AS subscriber_count,
          (SELECT COUNT(*) FROM articles a WHERE a.feed_id = f.id) AS article_count,
          0 AS text_bytes
@@ -126,6 +134,37 @@ adminRoutes.get('/overview', async (c) => {
       url: string;
       last_fetched_at: number | null;
       last_error: string | null;
+      consecutive_unchanged: number;
+      consecutive_errors: number;
+      last_article_at: number | null;
+      next_fetch_at: number | null;
+      subscriber_count: number;
+      article_count: number;
+      text_bytes: number;
+    }>(),
+    c.env.DB.prepare(
+      `SELECT
+         f.id, f.title, f.url, f.last_fetched_at, f.last_error,
+         f.consecutive_unchanged, f.consecutive_errors, f.last_article_at, f.next_fetch_at,
+         COUNT(s.id) AS subscriber_count,
+         (SELECT COUNT(*) FROM articles a WHERE a.feed_id = f.id) AS article_count,
+         0 AS text_bytes
+       FROM feeds f
+       JOIN subscriptions s ON s.feed_id = f.id
+       WHERE f.last_error IS NULL AND (f.consecutive_unchanged >= 1 OR f.next_fetch_at IS NOT NULL)
+       GROUP BY f.id
+       ORDER BY COALESCE(f.next_fetch_at, 0) DESC, f.consecutive_unchanged DESC
+       LIMIT 15`
+    ).all<{
+      id: string;
+      title: string;
+      url: string;
+      last_fetched_at: number | null;
+      last_error: string | null;
+      consecutive_unchanged: number;
+      consecutive_errors: number;
+      last_article_at: number | null;
+      next_fetch_at: number | null;
       subscriber_count: number;
       article_count: number;
       text_bytes: number;
@@ -185,6 +224,10 @@ adminRoutes.get('/overview', async (c) => {
     url: string;
     last_fetched_at: number | null;
     last_error: string | null;
+    consecutive_unchanged?: number;
+    consecutive_errors?: number;
+    last_article_at?: number | null;
+    next_fetch_at?: number | null;
     subscriber_count: number;
     article_count: number;
     text_bytes: number;
@@ -197,6 +240,10 @@ adminRoutes.get('/overview', async (c) => {
     textBytes: Number(r.text_bytes || 0),
     lastFetchedAt: r.last_fetched_at,
     lastError: r.last_error,
+    consecutiveUnchanged: Number(r.consecutive_unchanged || 0),
+    consecutiveErrors: Number(r.consecutive_errors || 0),
+    lastArticleAt: r.last_article_at ?? null,
+    nextFetchAt: r.next_fetch_at ?? null,
   });
 
   const totalFeeds = Number(feedStats?.total || 0);
@@ -222,6 +269,8 @@ adminRoutes.get('/overview', async (c) => {
       failing: Number(feedStats?.failing || 0),
       unfetched: Number(feedStats?.unfetched || 0),
       unsubscribed: Math.max(0, totalFeeds - subscribedFeeds),
+      backedOff: Number(feedStats?.backed_off || 0),
+      dueNow: Number(feedStats?.due_now || 0),
     },
     articles: {
       total: Number(articleStats?.total || 0),
@@ -240,6 +289,7 @@ adminRoutes.get('/overview', async (c) => {
       articleTags: Number(tableStats?.article_tags || 0),
     },
     failingFeeds: (failingRes.results ?? []).map(mapFeed),
+    backedOffFeeds: (backedOffRes.results ?? []).map(mapFeed),
     topFeedsByStorage: (storageFeedsRes.results ?? []).map(mapFeed),
     topFeedsBySubscribers: (popularFeedsRes.results ?? []).map(mapFeed),
   };
@@ -754,7 +804,7 @@ adminRoutes.get('/costs', async (c) => {
   );
 
   // Estimate monthly Worker requests & D1 row reads/writes from observed 30d activity + cron schedule
-  const cronInvocations30d = 96 * 30; // */15 * * * *
+  const cronInvocations30d = 288 * 30; // */5 * * * *
   const estFeedFetches30d = Math.min(totalFeeds * 48 * 30, cronInvocations30d * 25);
   const estUserApiReqs30d = Math.max(activeUsers30d * 600, telemetryEvents30d * 3 + userArticlesUpdated30d * 2);
   const estWorkerRequests30d = cronInvocations30d + estUserApiReqs30d;

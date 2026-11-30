@@ -1070,7 +1070,7 @@ export const App: React.FC = () => {
         totalNew += res.totalNew;
         totalErrors += res.errors.length;
 
-        if (res.refreshedCount === 0 || res.remainingUnfetched === 0) {
+        if (res.refreshedFeedIds.length === 0 || res.remainingUnfetched === 0) {
           break;
         }
         pushToast(
@@ -1100,16 +1100,31 @@ export const App: React.FC = () => {
       if (activeStream.type === 'feed') {
         const res = await api.refreshFeed(activeStream.id);
         setSidebar(res.sidebar);
-        pushToast(
-          res.result.error
-            ? `Feed error: ${res.result.error}`
-            : res.result.newArticlesCount > 0
-            ? `${res.result.newArticlesCount} new article${res.result.newArticlesCount === 1 ? '' : 's'}`
-            : 'Feed is up to date'
-        );
+        if (res.result.error) {
+          pushToast(`Feed error: ${res.result.error}`);
+        } else if (res.result.newArticlesCount > 0) {
+          pushToast(
+            `${res.result.newArticlesCount} new article${res.result.newArticlesCount === 1 ? '' : 's'}`
+          );
+        } else if (res.result.skippedFresh) {
+          const minsAgo =
+            typeof res.result.lastFetchedAt === 'number'
+              ? Math.max(0, Math.round((Date.now() - res.result.lastFetchedAt) / 60_000))
+              : null;
+          pushToast(
+            minsAgo === null
+              ? 'Feed is up to date'
+              : minsAgo < 1
+              ? 'Up to date (checked just now)'
+              : `Up to date (checked ${minsAgo}m ago)`
+          );
+        } else {
+          pushToast('Feed is up to date');
+        }
       } else {
         const folderId = activeStream.type === 'folder' ? activeStream.id : null;
         const doneIds: string[] = [];
+        let totalRefreshed = 0;
         let totalNew = 0;
         let totalErrors = 0;
 
@@ -1121,10 +1136,11 @@ export const App: React.FC = () => {
           });
           setSidebar(res.sidebar);
           doneIds.push(...res.refreshedFeedIds);
+          totalRefreshed += res.refreshedCount;
           totalNew += res.totalNew;
           totalErrors += res.errors.length;
 
-          if (res.refreshedCount === 0 || res.remainingInScope === 0) {
+          if (res.refreshedFeedIds.length === 0 || res.remainingInScope === 0) {
             break;
           }
           pushToast(
@@ -1132,11 +1148,15 @@ export const App: React.FC = () => {
           );
         }
 
-        pushToast(
-          totalNew > 0
-            ? `Refreshed ${doneIds.length} feeds · ${totalNew} new${totalErrors > 0 ? ` (${totalErrors} failed)` : ''}`
-            : `Refreshed ${doneIds.length} feeds · up to date${totalErrors > 0 ? ` (${totalErrors} failed)` : ''}`
-        );
+        if (totalRefreshed === 0 && totalNew === 0 && totalErrors === 0) {
+          pushToast('All feeds are up to date');
+        } else {
+          pushToast(
+            totalNew > 0
+              ? `Refreshed ${totalRefreshed} feeds · ${totalNew} new${totalErrors > 0 ? ` (${totalErrors} failed)` : ''}`
+              : `Refreshed ${totalRefreshed} feeds · up to date${totalErrors > 0 ? ` (${totalErrors} failed)` : ''}`
+          );
+        }
       }
       await loadArticles(null, false);
     } catch (err) {

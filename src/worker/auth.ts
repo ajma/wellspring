@@ -3,14 +3,17 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppContext } from './env';
 import {
   DEFAULT_PREFERENCES,
+  getPlanLimits,
   normalizePlanStatus,
   resolveEffectivePlan,
   type User,
   type UserPreferences,
 } from '../shared/types';
+import { DORMANT_USER_THRESHOLD_MS, wakeUserFeeds } from './feeds-service';
 
 const SESSION_COOKIE = 'wellspring_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const USER_ACTIVITY_TOUCH_INTERVAL_MS = 15 * 60 * 1000; // Throttle last_active_at writes to 15m
 const PBKDF2_ITERATIONS = 100_000;
 
 function toHex(bytes: Uint8Array): string {
@@ -141,7 +144,7 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
   const now = Date.now();
 
   const row = await c.env.DB.prepare(
-    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.is_admin, u.plan, u.plan_status, u.plan_expires_at, u.preferences_json, u.created_at
+    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.is_admin, u.plan, u.plan_status, u.plan_expires_at, u.preferences_json, u.last_active_at, u.created_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.expires_at > ?`
@@ -158,10 +161,36 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
       plan_status: string;
       plan_expires_at: number | null;
       preferences_json: string;
+      last_active_at: number | null;
       created_at: number;
     }>();
 
   if (!row) return null;
+
+  const effectivePlan = resolveEffectivePlan(row.plan, row.plan_status, row.plan_expires_at, now);
+
+  // Throttled user activity tracking + dormant-user feed wake-up
+  if (row.last_active_at === null || now - row.last_active_at >= USER_ACTIVITY_TOUCH_INTERVAL_MS) {
+    const returningFromDormancy =
+      row.last_active_at !== null && now - row.last_active_at >= DORMANT_USER_THRESHOLD_MS;
+    const touchPromise = (async () => {
+      try {
+        await c.env.DB.prepare('UPDATE users SET last_active_at = ? WHERE id = ?')
+          .bind(now, row.id)
+          .run();
+        if (returningFromDormancy) {
+          await wakeUserFeeds(c.env.DB, row.id, getPlanLimits(effectivePlan).cronPollIntervalMs, now);
+        }
+      } catch {
+        // Non-critical telemetry/priority update
+      }
+    })();
+    try {
+      c.executionCtx.waitUntil(touchPromise);
+    } catch {
+      await touchPromise;
+    }
+  }
 
   return {
     sessionId: row.session_id,
@@ -170,7 +199,7 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
       email: row.email,
       username: row.username,
       isAdmin: Boolean(row.is_admin) || isEmailInAdminAllowlist(row.email, c.env.ADMIN_EMAILS),
-      plan: resolveEffectivePlan(row.plan, row.plan_status, row.plan_expires_at, now),
+      plan: effectivePlan,
       planStatus: normalizePlanStatus(row.plan_status),
       planExpiresAt: row.plan_expires_at,
       preferences: parsePreferences(row.preferences_json),

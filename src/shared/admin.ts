@@ -9,6 +9,10 @@ export interface AdminFeedSummary {
   textBytes: number;
   lastFetchedAt: number | null;
   lastError: string | null;
+  consecutiveUnchanged?: number;
+  consecutiveErrors?: number;
+  lastArticleAt?: number | null;
+  nextFetchAt?: number | null;
 }
 
 export interface AdminOverview {
@@ -27,6 +31,8 @@ export interface AdminOverview {
     failing: number;
     unfetched: number;
     unsubscribed: number;
+    backedOff: number;
+    dueNow: number;
   };
   articles: {
     total: number;
@@ -45,6 +51,7 @@ export interface AdminOverview {
     articleTags: number;
   };
   failingFeeds: AdminFeedSummary[];
+  backedOffFeeds: AdminFeedSummary[];
   topFeedsByStorage: AdminFeedSummary[];
   topFeedsBySubscribers: AdminFeedSummary[];
 }

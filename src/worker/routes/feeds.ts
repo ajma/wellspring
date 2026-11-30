@@ -1,7 +1,13 @@
 import { Hono } from 'hono';
 import type { AppContext } from '../env';
 import { generateId, requireAuth } from '../auth';
-import { refreshFeedById, resolveAndFetchFeed, runWithConcurrency, upsertFeedAndArticles } from '../feeds-service';
+import {
+  assertSafeFeedUrl,
+  refreshFeedById,
+  resolveAndFetchFeed,
+  runWithConcurrency,
+  upsertFeedAndArticles,
+} from '../feeds-service';
 import { generateOpml, parseOpml } from '../opml';
 import {
   STARTER_FEEDS,
@@ -328,8 +334,57 @@ async function subscribeUserToFeedUrl(
   folderId: string | null,
   customTitle?: string | null
 ): Promise<{ subscriptionId: string; feedId: string; title: string; newArticlesCount: number }> {
-  const { finalUrl, parsed, etag, lastModified } = await resolveAndFetchFeed(inputUrl);
+  const safeInputUrl = assertSafeFeedUrl(inputUrl, true);
   const now = Date.now();
+  const cooldownMs = getPlanLimits(user.plan).cronPollIntervalMs;
+
+  // Anti-amplification guard: if this exact feed URL already exists and was fetched recently,
+  // reuse it directly from D1 without re-fetching the upstream publisher.
+  const cachedFeed = await db
+    .prepare('SELECT id, title, last_fetched_at FROM feeds WHERE url = ?')
+    .bind(safeInputUrl)
+    .first<{ id: string; title: string; last_fetched_at: number | null }>();
+
+  if (cachedFeed && cachedFeed.last_fetched_at !== null && now - cachedFeed.last_fetched_at < cooldownMs) {
+    const existingSub = await db
+      .prepare('SELECT id FROM subscriptions WHERE user_id = ? AND feed_id = ?')
+      .bind(user.id, cachedFeed.id)
+      .first<{ id: string }>();
+
+    if (!existingSub) {
+      const feedViolation = await checkFeedLimit(db, user, 1);
+      if (feedViolation) {
+        throw new PlanLimitError(feedViolation);
+      }
+    }
+
+    let subscriptionId: string;
+    if (existingSub) {
+      subscriptionId = existingSub.id;
+      await db
+        .prepare('UPDATE subscriptions SET folder_id = COALESCE(?, folder_id), custom_title = COALESCE(?, custom_title) WHERE id = ?')
+        .bind(folderId, customTitle ?? null, subscriptionId)
+        .run();
+    } else {
+      subscriptionId = generateId();
+      await db
+        .prepare(
+          `INSERT INTO subscriptions (id, user_id, feed_id, folder_id, custom_title, sort_order, created_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?)`
+        )
+        .bind(subscriptionId, user.id, cachedFeed.id, folderId, customTitle ?? null, now)
+        .run();
+    }
+
+    return {
+      subscriptionId,
+      feedId: cachedFeed.id,
+      title: customTitle || cachedFeed.title,
+      newArticlesCount: 0,
+    };
+  }
+
+  const { finalUrl, parsed, etag, lastModified } = await resolveAndFetchFeed(safeInputUrl);
 
   let feed = await db
     .prepare('SELECT id, title FROM feeds WHERE url = ?')
@@ -483,7 +538,11 @@ feedRoutes.post('/feeds/:id/refresh', async (c) => {
     .first();
   if (!sub) return c.json({ error: 'Subscription not found' }, 404);
 
-  const result = await refreshFeedById(c.env.DB, feedId, true);
+  const cooldownMs = getPlanLimits(user.plan).cronPollIntervalMs;
+  const result = await refreshFeedById(c.env.DB, feedId, {
+    force: false,
+    minCooldownMs: cooldownMs,
+  });
   const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
   return c.json({ result, sidebar });
 });
@@ -509,7 +568,7 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
 
   const batchSize = Math.max(1, Math.min(20, Number(body.batchSize) || 15));
   const excludeSet = new Set(body.excludeIds ?? []);
-  const freshnessCooldownMs = 3 * 60 * 1000; // Avoid re-fetching feeds refreshed within 3 minutes
+  const freshnessCooldownMs = getPlanLimits(user.plan).cronPollIntervalMs;
 
   const where: string[] = ['s.user_id = ?'];
   const binds: unknown[] = [user.id];
@@ -520,7 +579,7 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
   if (body.onlyUnfetched) {
     where.push('f.last_fetched_at IS NULL');
   } else {
-    where.push('(f.last_fetched_at IS NULL OR f.last_fetched_at < ?)');
+    where.push('(f.last_fetched_at IS NULL OR f.last_fetched_at <= ?)');
     binds.push(Date.now() - freshnessCooldownMs);
   }
 
@@ -537,7 +596,13 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
   const candidateIds = (subs ?? []).map((s) => s.feed_id).filter((id) => !excludeSet.has(id));
   const feedIds = candidateIds.slice(0, batchSize);
 
-  const settled = await runWithConcurrency(feedIds, 6, (id) => refreshFeedById(c.env.DB, id, false));
+  const settled = await runWithConcurrency(feedIds, 6, (id) =>
+    refreshFeedById(c.env.DB, id, {
+      force: false,
+      minCooldownMs: freshnessCooldownMs,
+    })
+  );
+  const refreshedResults = settled.filter((r) => !r.skippedFresh);
   const totalNew = settled.reduce((acc, r) => acc + r.newArticlesCount, 0);
   const errors = settled.filter((r) => r.error).map((r) => ({ feedId: r.feedId, title: r.title, error: r.error }));
 
@@ -553,12 +618,13 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
   const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
 
   return c.json({
-    refreshedCount: feedIds.length,
+    refreshedCount: refreshedResults.length,
     refreshedFeedIds: feedIds,
     remainingInScope: Math.max(0, candidateIds.length - feedIds.length),
     remainingUnfetched: Number(unfetchedRow?.cnt || 0),
     totalNew,
     errors,
+    cooldownMs: freshnessCooldownMs,
     sidebar,
   });
 });
@@ -803,7 +869,13 @@ feedRoutes.post('/opml/import', async (c) => {
   const createdFeedIds: string[] = [];
 
   for (const entry of entries.slice(0, limits.maxFeeds)) {
-    const alreadySubscribed = subscribedUrls.has(entry.xmlUrl);
+    let safeXmlUrl: string;
+    try {
+      safeXmlUrl = assertSafeFeedUrl(entry.xmlUrl, false);
+    } catch {
+      continue;
+    }
+    const alreadySubscribed = subscribedUrls.has(safeXmlUrl);
     if (!alreadySubscribed && currentSubCount >= limits.maxFeeds) {
       skippedByPlanLimit++;
       continue;
@@ -829,7 +901,7 @@ feedRoutes.post('/opml/import', async (c) => {
     }
 
     let feed = await c.env.DB.prepare('SELECT id FROM feeds WHERE url = ?')
-      .bind(entry.xmlUrl)
+      .bind(safeXmlUrl)
       .first<{ id: string }>();
 
     let feedId: string;
@@ -837,7 +909,7 @@ feedRoutes.post('/opml/import', async (c) => {
       feedId = generateId();
       let iconUrl: string | null = null;
       try {
-        const host = new URL(entry.htmlUrl || entry.xmlUrl).hostname;
+        const host = new URL(entry.htmlUrl || safeXmlUrl).hostname;
         iconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`;
       } catch {
         iconUrl = null;
@@ -846,7 +918,7 @@ feedRoutes.post('/opml/import', async (c) => {
         `INSERT OR IGNORE INTO feeds (id, url, site_url, title, icon_url, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`
       )
-        .bind(feedId, entry.xmlUrl, entry.htmlUrl, entry.title, iconUrl, now)
+        .bind(feedId, safeXmlUrl, entry.htmlUrl, entry.title, iconUrl, now)
         .run();
       createdFeedIds.push(feedId);
     } else {
@@ -861,7 +933,7 @@ feedRoutes.post('/opml/import', async (c) => {
       .run();
 
     if (!alreadySubscribed) {
-      subscribedUrls.add(entry.xmlUrl);
+      subscribedUrls.add(safeXmlUrl);
       currentSubCount++;
     }
     imported++;

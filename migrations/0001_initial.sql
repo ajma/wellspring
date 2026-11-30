@@ -14,11 +14,13 @@ CREATE TABLE IF NOT EXISTS users (
   stripe_customer_id TEXT,
   stripe_subscription_id TEXT,
   preferences_json TEXT NOT NULL DEFAULT '{}',
+  last_active_at INTEGER,
   created_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_plan ON users(plan);
+CREATE INDEX IF NOT EXISTS idx_users_last_active ON users(last_active_at);
 
 CREATE TABLE IF NOT EXISTS user_daily_usage (
   user_id TEXT NOT NULL,
@@ -64,10 +66,15 @@ CREATE TABLE IF NOT EXISTS feeds (
   last_modified TEXT,
   last_fetched_at INTEGER,
   last_error TEXT,
+  consecutive_unchanged INTEGER NOT NULL DEFAULT 0,
+  consecutive_errors INTEGER NOT NULL DEFAULT 0,
+  last_article_at INTEGER,
+  next_fetch_at INTEGER,
   created_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_feeds_last_fetched ON feeds(last_fetched_at);
+CREATE INDEX IF NOT EXISTS idx_feeds_next_fetch ON feeds(next_fetch_at);
 
 CREATE TABLE IF NOT EXISTS subscriptions (
   id TEXT PRIMARY KEY,

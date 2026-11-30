@@ -149,10 +149,17 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ urls }) }
     ),
   refreshFeed: (feedId: string) =>
-    request<{ result: { newArticlesCount: number; error?: string }; sidebar: SidebarSnapshot }>(
-      `/api/feeds/${feedId}/refresh`,
-      { method: 'POST' }
-    ),
+    request<{
+      result: {
+        newArticlesCount: number;
+        notModified?: boolean;
+        skippedFresh?: boolean;
+        lastFetchedAt?: number;
+        nextRefreshAt?: number;
+        error?: string;
+      };
+      sidebar: SidebarSnapshot;
+    }>(`/api/feeds/${feedId}/refresh`, { method: 'POST' }),
   refreshAll: (options?: {
     folderId?: string | null;
     onlyUnfetched?: boolean;
@@ -166,6 +173,7 @@ export const api = {
       remainingUnfetched: number;
       totalNew: number;
       errors: Array<{ title: string; error: string }>;
+      cooldownMs?: number;
       sidebar: SidebarSnapshot;
     }>('/api/feeds/refresh-all', {
       method: 'POST',

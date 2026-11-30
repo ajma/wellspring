@@ -900,72 +900,178 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
         {/* FEED HEALTH TAB */}
         {tab === 'feeds' && overview && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold">Failing Feeds ({overview.failingFeeds.length})</h2>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Feeds that returned an error on their last fetch (automatically backed off to 60 minutes in cron).
-                </p>
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div
+                className="rounded-xl border p-3.5"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+              >
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Subscribed Feeds</div>
+                <div className="text-lg font-semibold tabular-nums mt-0.5">{overview.feeds.subscribed}</div>
+              </div>
+              <div
+                className="rounded-xl border p-3.5"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+              >
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Due for Cron</div>
+                <div className="text-lg font-semibold tabular-nums mt-0.5">{overview.feeds.dueNow}</div>
+              </div>
+              <div
+                className="rounded-xl border p-3.5"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+              >
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Backed Off (Quiet)</div>
+                <div className="text-lg font-semibold tabular-nums mt-0.5">{overview.feeds.backedOff}</div>
+              </div>
+              <div
+                className="rounded-xl border p-3.5"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+              >
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Failing</div>
+                <div
+                  className="text-lg font-semibold tabular-nums mt-0.5"
+                  style={{ color: overview.feeds.failing > 0 ? 'var(--danger)' : undefined }}
+                >
+                  {overview.feeds.failing}
+                </div>
               </div>
             </div>
 
-            {overview.failingFeeds.length === 0 ? (
-              <div
-                className="rounded-xl border py-12 px-6 text-center text-xs"
-                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-muted)' }}
-              >
-                All fetched feeds are healthy — zero errors recorded.
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Failing Feeds ({overview.failingFeeds.length})</h2>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Feeds that returned an error on their last fetch (exponentially backed off 1h → 24h in cron).
+                  </p>
+                </div>
               </div>
-            ) : (
-              <div
-                className="rounded-xl border overflow-hidden divide-y"
-                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
-              >
-                {overview.failingFeeds.map((feed) => (
-                  <div
-                    key={feed.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2">
-                        <AlertTriangle className="w-4 h-4 shrink-0" style={{ color: 'var(--danger)' }} />
-                        <span className="text-sm font-medium truncate">{feed.title}</span>
-                        <span
-                          className="px-1.5 py-0.5 rounded text-[11px] font-medium shrink-0"
-                          style={{
-                            backgroundColor: 'rgba(220, 38, 38, 0.1)',
-                            color: 'var(--danger)',
-                          }}
-                        >
-                          {feed.lastError}
-                        </span>
-                      </div>
-                      <div className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                        {feed.url}
-                      </div>
-                      <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                        {feed.subscriberCount} subscriber{feed.subscriberCount === 1 ? '' : 's'} · {feed.articleCount} articles ·{' '}
-                        {feed.lastFetchedAt
-                          ? `Last tried ${formatRelativeTime(feed.lastFetchedAt)}`
-                          : 'Never fetched'}
-                      </div>
-                    </div>
 
-                    <button
-                      type="button"
-                      disabled={busyAction === `feed:${feed.id}`}
-                      onClick={() => void handleRefreshFeed(feed.id)}
-                      className="touch-action-btn px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 disabled:opacity-50"
-                      style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                    >
-                      <RefreshCw
-                        className={`w-4 h-4 ${busyAction === `feed:${feed.id}` ? 'animate-spin' : ''}`}
-                      />
-                      <span>Force refresh</span>
-                    </button>
-                  </div>
-                ))}
+              {overview.failingFeeds.length === 0 ? (
+                <div
+                  className="rounded-xl border py-10 px-6 text-center text-xs"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                >
+                  All fetched feeds are healthy — zero errors recorded.
+                </div>
+              ) : (
+                <div
+                  className="rounded-xl border overflow-hidden divide-y"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                >
+                  {overview.failingFeeds.map((feed) => {
+                    const nextMins =
+                      feed.nextFetchAt != null
+                        ? Math.max(0, Math.round((feed.nextFetchAt - Date.now()) / 60_000))
+                        : null;
+                    return (
+                      <div
+                        key={feed.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <AlertTriangle className="w-4 h-4 shrink-0" style={{ color: 'var(--danger)' }} />
+                            <span className="text-sm font-medium truncate">{feed.title}</span>
+                            <span
+                              className="px-1.5 py-0.5 rounded text-[11px] font-medium shrink-0"
+                              style={{
+                                backgroundColor: 'rgba(220, 38, 38, 0.1)',
+                                color: 'var(--danger)',
+                              }}
+                            >
+                              {feed.lastError}
+                            </span>
+                          </div>
+                          <div className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
+                            {feed.url}
+                          </div>
+                          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            {feed.subscriberCount} subscriber{feed.subscriberCount === 1 ? '' : 's'} · {feed.articleCount} articles ·{' '}
+                            {feed.lastFetchedAt
+                              ? `Last tried ${formatRelativeTime(feed.lastFetchedAt)}`
+                              : 'Never fetched'}
+                            {feed.consecutiveErrors ? ` · ${feed.consecutiveErrors} error streak` : ''}
+                            {nextMins !== null
+                              ? ` · Next check ${nextMins === 0 ? 'due now' : nextMins >= 60 ? `in ${Math.round(nextMins / 60)}h` : `in ${nextMins}m`}`
+                              : ''}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={busyAction === `feed:${feed.id}`}
+                          onClick={() => void handleRefreshFeed(feed.id)}
+                          className="touch-action-btn px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 disabled:opacity-50"
+                          style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                        >
+                          <RefreshCw
+                            className={`w-4 h-4 ${busyAction === `feed:${feed.id}` ? 'animate-spin' : ''}`}
+                          />
+                          <span>Force refresh</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {overview.backedOffFeeds && overview.backedOffFeeds.length > 0 && (
+              <div className="space-y-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Adaptive Polling Schedule ({overview.backedOffFeeds.length})</h2>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Quiet feeds automatically back off (up to 2h active / 12h weekly / 24h quiet) and snap back when new articles publish.
+                  </p>
+                </div>
+                <div
+                  className="rounded-xl border overflow-hidden divide-y"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                >
+                  {overview.backedOffFeeds.map((feed) => {
+                    const nextMins =
+                      feed.nextFetchAt != null
+                        ? Math.max(0, Math.round((feed.nextFetchAt - Date.now()) / 60_000))
+                        : null;
+                    return (
+                      <div
+                        key={feed.id}
+                        className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-sm font-medium truncate">{feed.title}</div>
+                          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            {feed.consecutiveUnchanged ?? 0} unchanged ·{' '}
+                            {feed.lastArticleAt
+                              ? `Last post ${formatRelativeTime(feed.lastArticleAt)}`
+                              : 'No posts yet'}{' '}
+                            ·{' '}
+                            {nextMins === null
+                              ? 'Unscheduled'
+                              : nextMins === 0
+                              ? 'Due now'
+                              : nextMins >= 60
+                              ? `Next check in ${(nextMins / 60).toFixed(1).replace(/\.0$/, '')}h`
+                              : `Next check in ${nextMins}m`}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyAction === `feed:${feed.id}`}
+                          onClick={() => void handleRefreshFeed(feed.id)}
+                          className="touch-action-btn px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 disabled:opacity-50"
+                          style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                        >
+                          <RefreshCw
+                            className={`w-4 h-4 ${busyAction === `feed:${feed.id}` ? 'animate-spin' : ''}`}
+                          />
+                          <span>Force refresh</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
