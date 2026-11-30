@@ -44,11 +44,13 @@ Instructions and architectural conventions for AI coding agents working in this 
 - **Full-text extraction (`src/worker/mobilizer.ts`)**: Uses `@mozilla/readability` + `linkedom/worker` (LinkeDOM's Workers-native ESM entry) with lazy-image promotion (`data-src` → `src`) and `sanitizeHtml` defense-in-depth.
 - **Vitest config (`vitest.config.ts`)**: Intentionally separate from `vite.config.ts` so unit tests do not boot `@cloudflare/vite-plugin` (`workerd`) or collide with the dev server's `node_modules/.vite` cache.
 - **Vite dev server cache:** If `npm install` or major config changes leave Vite serving stale dep hashes (`?v=...` timeouts), restart dev with `rm -rf node_modules/.vite && npx vite --port 5173 --host :: --force`.
-- **Tailwind CSS v4 cascade (`src/client/index.css`)**: Base element styles like `kbd` MUST stay inside `@layer base` so utility classes like `hidden md:inline-flex` can override them.
-- **Iconography & Mobile UX:**
-  - Global CSS enforces `svg.lucide { stroke-width: 2px; }` with `vector-effect: non-scaling-stroke`.
-  - Hide keyboard shortcut hints (`<kbd>`, `Keys` button, `Press ...`) below `md` (768px) and show touch-friendly copy instead.
-  - Article images in `.article-prose` are capped at `max-width: min(100%, 720px)` and `max-height: min(65vh, 540px)` with `width: auto; height: auto; object-fit: contain;` plus `sizes` clamping in `src/client/utils/format.ts`.
+- **Tailwind CSS v4 cascade (`src/client/index.css`)**: Base element styles like `kbd` MUST stay inside `@layer base`, and reusable helper classes like `.touch-icon-btn` / `.touch-action-btn` / `.touch-row` MUST stay inside `@layer components` so responsive utilities (`hidden`, `md:hidden`, `md:inline-flex`) can override them.
+- **Desktop & Mobile Modes (Dual-Mode UX):**
+  - The app supports both **desktop mode** (`>= 768px` / `md+`, keyboard-first, persistent sidebar, 3-pane Column view) and **mobile mode** (`< 768px`, touch-first, slide-over sidebar drawer, fullscreen article modal, installable PWA). Every new UI feature MUST be designed and verified for both modes.
+  - **Touch target sizing:** Use `.touch-icon-btn`, `.touch-action-btn`, and `.touch-row` (enforcing ≥40–44px tap targets on coarse pointers) and appropriately sized mobile icons (`w-[18px] h-[18px]` / `w-5 h-5`) without bloating desktop mouse density.
+  - **Swipe actions:** Preserve and consider touch gestures — e.g., horizontal swipe for prev/next article navigation in `ArticleModal` (`src/client/hooks/useHorizontalSwipe.ts`) — and avoid horizontal-scroll conflicts with swipeable surfaces.
+  - **Iconography & shortcut visibility:** Global CSS enforces `svg.lucide { stroke-width: 2px; }` with `vector-effect: non-scaling-stroke`. Hide keyboard shortcut hints (`<kbd>`, `Keys` button, `Press ...`) below `md` (768px) and show touch-friendly copy instead.
+  - **Article media:** Images in `.article-prose` are capped at `max-width: min(100%, 720px)` and `max-height: min(65vh, 540px)` with `width: auto; height: auto; object-fit: contain;` plus `sizes` clamping in `src/client/utils/format.ts`.
 - **Fever API (`src/worker/routes/fever.ts`)**: Uses SQLite integer `rowid`s for groups/feeds/items, MD5 key auth (`src/worker/md5.ts`), and matches `/api/fever`, `/api/fever/`, and `/api/fever/*` for broad client compatibility.
 
 ## Verification Checklist
