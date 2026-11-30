@@ -1,0 +1,70 @@
+# AGENTS.md — Wellspring Reader
+
+Instructions and architectural conventions for AI coding agents working in this repository.
+
+## Project Overview
+
+**Wellspring Reader** is a multi-user RSS reader built on **Cloudflare Workers**, **Cloudflare D1**, **Hono**, **React 19**, **Vite 8**, and **Tailwind CSS v4**.
+
+- **Naming convention:**
+  - Public/marketing pages (home, auth, pricing, `<title>`): **Wellspring Reader**
+  - Short name in code, filenames, slugs, and Worker bindings: `Wellspring` / `wellspring` / `wellspring-db` / `wellspring-analytics`
+
+## Stack & Architecture
+
+- **Frontend (`src/client/`)**: React 19 SPA with client-side history routing (`src/client/utils/router.ts`), Tailwind CSS v4 (`src/client/index.css`), and `lucide-react` icons.
+  - Public routes: `/` (marketing home when signed out, reader when signed in), `/home` (marketing home anytime), `/login` & `/signup`, `/pricing`.
+  - Authenticated routes: `/all`, `/dashboard`, `/starred`, `/read-later`, `/folder/:id`, `/feed/:id`, `/tag/:id`, `/search/:id`, optional `/article/:id` suffix, and `/admin`.
+- **Shared (`src/shared/`)**: Pure TypeScript types and logic shared between Worker and Client (`types.ts`, `plans.ts`, `shortcuts.ts`, `admin.ts`, `telemetry.ts`, `costs.ts`).
+- **Worker API (`src/worker/`)**: Hono app mounted at `/api/*` (`src/worker/index.ts`) with Cron Trigger (`*/15 * * * *`) for background feed polling and session cleanup.
+  - **Important route-mounting order in `src/worker/index.ts`:** `api.route('/auth', ...)` and `api.route('/fever', ...)` MUST stay mounted **before** `api.route('/', feedRoutes)` and `api.route('/', rulesAndTagsRoutes)`, because those root-mounted routers register `use('*', requireAuth)` which would otherwise intercept cookie-less routes like `/api/fever`.
+- **Two Cloudflare D1 Databases (`wrangler.jsonc`)**:
+  1. `DB` (`wellspring-db`, `migrations/0001_initial.sql`): Core application data — users, sessions, folders, feeds, subscriptions, articles, `articles_fts` (FTS5 virtual table + sync triggers), `user_articles`, tags, rules, `saved_searches`, `user_daily_usage`.
+  2. `ANALYTICS_DB` (`wellspring-analytics`, `migrations-analytics/0001_initial.sql`): Isolated engagement telemetry — `telemetry_events`, `article_engagement_daily`, `article_user_engagement`, `feed_engagement_daily`. Powers Popular Articles, Suggested Sites, and `/admin` Telemetry & Costs tabs.
+
+## Database & Schema Conventions
+
+- **Pre-deploy schema consolidation:** Until production deployment, keep schema definitions consolidated in `migrations/0001_initial.sql` (and `migrations-analytics/0001_initial.sql`) rather than creating `0002+` files. When adding a table or column, update `0001_initial.sql` AND apply the matching `ALTER TABLE` / `CREATE TABLE` directly to the local D1 database (`npx wrangler d1 execute wellspring-db --local --command "..."`) so local data is preserved.
+- **Key column names to double-check:**
+  - `feeds` uses `url` (not `feed_url`) and `last_error` (not `error_count`).
+  - `subscriptions.marked_all_read_at` is an O(1) watermark timestamp used by `EFFECTIVE_IS_READ_SQL` in `src/worker/routes/articles.ts`. Any code inserting into `user_articles` (e.g. starring, read-later) MUST preserve effective read state relative to `marked_all_read_at`.
+  - Read articles **30+ days old** cannot be marked unread (`MARK_UNREAD_MAX_AGE_MS` in `src/shared/types.ts`), except via immediate `POST /api/articles/undo-mark-all-read`.
+- **No automatic article or orphan-feed pruning:** Do NOT add background jobs that delete old articles or feeds. Archive retention is enforced by read-window queries (`getArchiveCutoffMs`), not destructive deletion.
+
+## Plans & Pricing
+
+- **Annual-only paid billing:** Free (`$0`), Plus (`$48/yr`, `$4/mo` equivalent), Pro (`$89/yr`, `$7.42/mo` equivalent). Do not add monthly billing or "save $X/yr" copy.
+- Plan caps and entitlements live in `src/shared/plans.ts` and are enforced in `src/worker/plan-guard.ts`.
+- Local dev helpers via `.dev.vars` (gitignored):
+  - `ALLOW_DEV_PLAN_SWITCH=true` — enables tier switcher in Preferences & Pricing
+  - `ADMIN_EMAILS=you@example.com` — grants `/admin` access
+
+## Key Subsystems & Gotchas
+
+- **Full-text extraction (`src/worker/mobilizer.ts`)**: Uses `@mozilla/readability` + `linkedom/worker` (LinkeDOM's Workers-native ESM entry) with lazy-image promotion (`data-src` → `src`) and `sanitizeHtml` defense-in-depth.
+- **Vitest config (`vitest.config.ts`)**: Intentionally separate from `vite.config.ts` so unit tests do not boot `@cloudflare/vite-plugin` (`workerd`) or collide with the dev server's `node_modules/.vite` cache.
+- **Vite dev server cache:** If `npm install` or major config changes leave Vite serving stale dep hashes (`?v=...` timeouts), restart dev with `rm -rf node_modules/.vite && npx vite --port 5173 --host :: --force`.
+- **Tailwind CSS v4 cascade (`src/client/index.css`)**: Base element styles like `kbd` MUST stay inside `@layer base` so utility classes like `hidden md:inline-flex` can override them.
+- **Iconography & Mobile UX:**
+  - Global CSS enforces `svg.lucide { stroke-width: 2px; }` with `vector-effect: non-scaling-stroke`.
+  - Hide keyboard shortcut hints (`<kbd>`, `Keys` button, `Press ...`) below `md` (768px) and show touch-friendly copy instead.
+  - Article images in `.article-prose` are capped at `max-width: min(100%, 720px)` and `max-height: min(65vh, 540px)` with `width: auto; height: auto; object-fit: contain;` plus `sizes` clamping in `src/client/utils/format.ts`.
+- **Fever API (`src/worker/routes/fever.ts`)**: Uses SQLite integer `rowid`s for groups/feeds/items, MD5 key auth (`src/worker/md5.ts`), and matches `/api/fever`, `/api/fever/`, and `/api/fever/*` for broad client compatibility.
+
+## Verification Checklist
+
+Run after changes before committing:
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm test            # vitest run (tests/*.test.ts)
+npm run build       # builds both wellspring Worker and client bundles
+```
+
+For local DB migrations:
+```bash
+npm run db:migrate:local
+npm run db:analytics:migrate:local
+```
+
+Never commit `.dev.vars`, `.wrangler/`, `dist/`, or `node_modules/`.
