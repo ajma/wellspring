@@ -128,7 +128,14 @@ export const TagPopover: React.FC<TagPopoverProps> = ({
         <div className="max-h-60 overflow-y-auto px-2 pb-3">
           {filtered.length === 0 ? (
             <div className="px-3 py-4 text-xs text-center" style={{ color: 'var(--text-muted)' }}>
-              {name.trim() ? 'Press Enter to create this tag.' : 'No tags yet. Type a name above to create one.'}
+              {name.trim() ? (
+                <>
+                  <span className="hidden md:inline">Press Enter to create this tag.</span>
+                  <span className="md:hidden">Tap Create to add this tag.</span>
+                </>
+              ) : (
+                'No tags yet. Type a name above to create one.'
+              )}
             </div>
           ) : (
             filtered.map((tag) => {

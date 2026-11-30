@@ -22,7 +22,7 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { keys: ['o', '/', 'Enter'], description: 'Open or collapse selected article', category: 'Article Navigation' },
   { keys: ['v'], description: 'Open original article in a new tab', category: 'Article Navigation' },
   { keys: ['b'], description: 'Open original article in a background tab', category: 'Article Navigation' },
-  { keys: ['w'], description: 'Load full article content (Mobilizer)', category: 'Article Navigation' },
+  { keys: ['w'], description: 'Load full text', category: 'Article Navigation' },
   { keys: ['Esc'], description: 'Close modal, overlay, or collapse article', category: 'Article Navigation' },
 
   // Mark, Star & Tag

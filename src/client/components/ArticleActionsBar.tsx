@@ -94,12 +94,12 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         type="button"
         onClick={onToggleMobilize}
         disabled={mobilizing}
-        title="Load full article content (w)"
+        title={showMobilized ? 'Show RSS summary (w)' : 'Load full text (w)'}
         className={btnClass}
         style={{ color: showMobilized ? 'var(--accent)' : 'var(--text-secondary)' }}
       >
         <FileText className={iconClass} />
-        <span>{mobilizing ? 'Loading…' : showMobilized ? 'Full text' : 'Mobilize'}</span>
+        <span>{mobilizing ? 'Loading…' : 'Full text'}</span>
       </button>
 
       <button

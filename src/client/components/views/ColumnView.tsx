@@ -31,6 +31,7 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
   onToggleMobilize,
   onOpenTags,
   onOpenOriginal,
+  onTrackOutboundClick,
   onMarkAboveRead,
   onMarkBelowRead,
   hasMore,
@@ -344,6 +345,7 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
                   alwaysMobilizeFeed={autoMobilizeFeedIds.has(activeArticle.feedId)}
                   onToggleMobilized={() => onToggleMobilize(activeArticle)}
                   onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(activeArticle.feedId)}
+                  onOutboundClick={() => onTrackOutboundClick?.(activeArticle)}
                 />
               </div>
             </div>
@@ -351,7 +353,9 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center" style={{ color: 'var(--text-muted)' }}>
             <BookOpen className="w-10 h-10 mb-3 opacity-35" />
-            <p className="text-sm">Select an article or press <kbd>j</kbd> to start reading.</p>
+            <p className="text-sm">
+              Select an article<span className="hidden md:inline"> or press <kbd>j</kbd></span> to start reading.
+            </p>
           </div>
         )}
       </div>

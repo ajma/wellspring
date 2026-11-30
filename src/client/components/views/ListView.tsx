@@ -28,6 +28,7 @@ export interface ArticleViewCommonProps {
   onToggleMobilize: (article: Article) => void;
   onOpenTags: (article: Article) => void;
   onOpenOriginal: (article: Article) => void;
+  onTrackOutboundClick?: (article: Article) => void;
   onMarkAboveRead: (index: number) => void;
   onMarkBelowRead: (index: number) => void;
   hasMore: boolean;
@@ -173,6 +174,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
   autoMobilizeFeedIds,
   onToggleFeedAlwaysMobilize,
   onToggleExpand,
+  onTrackOutboundClick,
   onToggleRead,
   onToggleStar,
   onToggleReadLater,
@@ -515,6 +517,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                       alwaysMobilizeFeed={autoMobilizeFeedIds.has(article.feedId)}
                       onToggleMobilized={() => onToggleMobilize(article)}
                       onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(article.feedId)}
+                      onOutboundClick={() => onTrackOutboundClick?.(article)}
                     />
                   </div>
                 </div>

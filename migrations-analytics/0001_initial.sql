@@ -1,0 +1,77 @@
+-- Wellspring Analytics & Telemetry D1 Schema (dedicated database: wellspring-analytics)
+-- Isolated from core reading DB to keep write-heavy engagement telemetry fast and independent.
+
+-- Raw engagement event stream (opens, active read time, outbound clicks, stars, read-later, mobilizes, subscribes)
+CREATE TABLE IF NOT EXISTS telemetry_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  article_id TEXT,
+  feed_id TEXT,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  scroll_depth INTEGER,
+  surface TEXT,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_te_created_at ON telemetry_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_te_article_created ON telemetry_events(article_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_te_feed_created ON telemetry_events(feed_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_te_user_created ON telemetry_events(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_te_type_created ON telemetry_events(event_type, created_at DESC);
+
+-- Daily per-article engagement rollups for O(1) trending & popularity queries
+CREATE TABLE IF NOT EXISTS article_engagement_daily (
+  article_id TEXT NOT NULL,
+  feed_id TEXT NOT NULL,
+  day TEXT NOT NULL, -- UTC YYYY-MM-DD
+  opens INTEGER NOT NULL DEFAULT 0,
+  outbound_clicks INTEGER NOT NULL DEFAULT 0,
+  stars INTEGER NOT NULL DEFAULT 0,
+  read_laters INTEGER NOT NULL DEFAULT 0,
+  mobilizes INTEGER NOT NULL DEFAULT 0,
+  total_read_ms INTEGER NOT NULL DEFAULT 0,
+  read_sessions INTEGER NOT NULL DEFAULT 0,
+  last_event_at INTEGER NOT NULL,
+  PRIMARY KEY (article_id, day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_aed_day_last ON article_engagement_daily(day, last_event_at DESC);
+CREATE INDEX IF NOT EXISTS idx_aed_feed_day ON article_engagement_daily(feed_id, day);
+
+-- Per-user per-article rollup so unique reader counts and capped dwell time are accurate
+CREATE TABLE IF NOT EXISTS article_user_engagement (
+  article_id TEXT NOT NULL,
+  feed_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  opens INTEGER NOT NULL DEFAULT 0,
+  outbound_clicks INTEGER NOT NULL DEFAULT 0,
+  stars INTEGER NOT NULL DEFAULT 0,
+  read_laters INTEGER NOT NULL DEFAULT 0,
+  total_read_ms INTEGER NOT NULL DEFAULT 0,
+  max_scroll_depth INTEGER NOT NULL DEFAULT 0,
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  PRIMARY KEY (article_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_aue_article ON article_user_engagement(article_id, last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_aue_feed_user ON article_user_engagement(feed_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_aue_last_seen ON article_user_engagement(last_seen_at DESC);
+
+-- Daily per-feed engagement rollups for site recommendation scoring
+CREATE TABLE IF NOT EXISTS feed_engagement_daily (
+  feed_id TEXT NOT NULL,
+  day TEXT NOT NULL, -- UTC YYYY-MM-DD
+  opens INTEGER NOT NULL DEFAULT 0,
+  outbound_clicks INTEGER NOT NULL DEFAULT 0,
+  stars INTEGER NOT NULL DEFAULT 0,
+  read_laters INTEGER NOT NULL DEFAULT 0,
+  subscribes INTEGER NOT NULL DEFAULT 0,
+  total_read_ms INTEGER NOT NULL DEFAULT 0,
+  read_sessions INTEGER NOT NULL DEFAULT 0,
+  last_event_at INTEGER NOT NULL,
+  PRIMARY KEY (feed_id, day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fed_day ON feed_engagement_daily(day, last_event_at DESC);

@@ -20,6 +20,7 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
   onToggleMobilize,
   onOpenTags,
   onOpenOriginal,
+  onTrackOutboundClick,
   onMarkAboveRead,
   onMarkBelowRead,
   hasMore,
@@ -71,6 +72,7 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
                 alwaysMobilizeFeed={autoMobilizeFeedIds.has(article.feedId)}
                 onToggleMobilized={() => onToggleMobilize(article)}
                 onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(article.feedId)}
+                onOutboundClick={() => onTrackOutboundClick?.(article)}
               />
             </div>
 

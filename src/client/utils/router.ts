@@ -22,6 +22,18 @@ export function isAdminPath(pathname: string): boolean {
   return (pathname.replace(/\/+$/, '') || '/') === '/admin';
 }
 
+export function isHomePath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return clean === '/' || clean === '/home';
+}
+
+export function getAuthPathMode(pathname: string): 'login' | 'register' | null {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/login' || clean === '/signin') return 'login';
+  if (clean === '/signup' || clean === '/register') return 'register';
+  return null;
+}
+
 export function parseReaderUrl(pathname: string, search: string): ParsedReaderUrl {
   const cleanPath = pathname.replace(/\/+$/, '') || '/';
   const segments = cleanPath === '/' ? [] : cleanPath.slice(1).split('/').map((s) => decodeURIComponent(s));

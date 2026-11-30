@@ -25,6 +25,7 @@ interface ArticleModalProps {
   onToggleAlwaysMobilizeFeed?: () => void;
   onOpenTags: () => void;
   onOpenOriginal: () => void;
+  onOutboundClick?: () => void;
   onMarkAboveRead: () => void;
   onMarkBelowRead: () => void;
 }
@@ -49,6 +50,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
   onToggleAlwaysMobilizeFeed,
   onOpenTags,
   onOpenOriginal,
+  onOutboundClick,
   onMarkAboveRead,
   onMarkBelowRead,
 }) => {
@@ -209,6 +211,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                 alwaysMobilizeFeed={alwaysMobilizeFeed}
                 onToggleMobilized={onToggleMobilize}
                 onToggleAlwaysMobilizeFeed={onToggleAlwaysMobilizeFeed}
+                onOutboundClick={onOutboundClick}
               />
             </div>
           </div>

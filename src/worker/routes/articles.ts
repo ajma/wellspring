@@ -554,6 +554,41 @@ articleRoutes.post('/mark-all-read', async (c) => {
       scopeBinds.push(streamId);
     }
 
+    const [prevSubsRes, flippedRes, futureRes] = await Promise.all([
+      c.env.DB.prepare(
+        `SELECT id, marked_all_read_at FROM subscriptions WHERE ${subWhere.join(' AND ')}`
+      )
+        .bind(...subBinds)
+        .all<{ id: string; marked_all_read_at: number | null }>(),
+      c.env.DB.prepare(
+        `SELECT article_id
+         FROM user_articles
+         WHERE user_id = ?
+           AND is_read = 0
+           AND article_id IN (
+             SELECT a.id
+             FROM articles a
+             JOIN subscriptions s ON s.feed_id = a.feed_id
+             WHERE ${scopeWhere.join(' AND ')} AND a.published_at <= ?
+           )
+         LIMIT 2000`
+      )
+        .bind(user.id, ...scopeBinds, cutoff)
+        .all<{ article_id: string }>(),
+      !body.olderThanMs
+        ? c.env.DB.prepare(
+            `SELECT a.id AS article_id
+             FROM articles a
+             JOIN subscriptions s ON s.feed_id = a.feed_id
+             LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+             WHERE ${scopeWhere.join(' AND ')} AND a.published_at > ? AND COALESCE(ua.is_read, 0) = 0
+             LIMIT 500`
+          )
+            .bind(user.id, ...scopeBinds, now)
+            .all<{ article_id: string }>()
+        : Promise.resolve({ results: [] as Array<{ article_id: string }> }),
+    ]);
+
     const stmts: D1PreparedStatement[] = [
       // 1. Advance the watermark on matching subscription(s)
       c.env.DB.prepare(
@@ -593,54 +628,84 @@ articleRoutes.post('/mark-all-read', async (c) => {
     }
 
     await c.env.DB.batch(stmts);
-    return c.json({ ok: true });
+
+    const restoreUnreadIds = Array.from(
+      new Set([
+        ...(flippedRes.results ?? []).map((r) => r.article_id),
+        ...(futureRes.results ?? []).map((r) => r.article_id),
+      ])
+    );
+
+    return c.json({
+      ok: true,
+      undo: {
+        kind: 'watermarks' as const,
+        watermarks: (prevSubsRes.results ?? []).map((r) => ({
+          subscriptionId: r.id,
+          markedAllReadAt: r.marked_all_read_at,
+        })),
+        restoreUnreadIds,
+      },
+    });
   }
 
-  // Scoped virtual streams (tag, starred, read_later) operate on explicit subsets
+  // Scoped virtual streams (tag, starred, read_later, saved_search) operate on explicit subsets
   const where: string[] = ['s.user_id = ?'];
-  const binds: unknown[] = [user.id, now, user.id];
+  const scopeBinds: unknown[] = [user.id];
 
   if (streamType === 'tag' && streamId) {
     where.push(
       'EXISTS (SELECT 1 FROM article_tags at2 WHERE at2.article_id = a.id AND at2.user_id = ? AND at2.tag_id = ?)'
     );
-    binds.push(user.id, streamId);
+    scopeBinds.push(user.id, streamId);
   } else if (streamType === 'starred') {
     where.push(
       'EXISTS (SELECT 1 FROM user_articles ua2 WHERE ua2.article_id = a.id AND ua2.user_id = ? AND ua2.is_starred = 1)'
     );
-    binds.push(user.id);
+    scopeBinds.push(user.id);
   } else if (streamType === 'read_later') {
     where.push(
       'EXISTS (SELECT 1 FROM user_articles ua2 WHERE ua2.article_id = a.id AND ua2.user_id = ? AND ua2.is_read_later = 1)'
     );
-    binds.push(user.id);
+    scopeBinds.push(user.id);
   } else if (streamType === 'saved_search' && streamId) {
     const ss = await c.env.DB.prepare(
       'SELECT query FROM saved_searches WHERE id = ? AND user_id = ?'
     )
       .bind(streamId, user.id)
       .first<{ query: string }>();
-    if (!ss) return c.json({ ok: true });
+    if (!ss) return c.json({ ok: true, undo: { kind: 'articles' as const, restoreUnreadIds: [] } });
     const ftsQuery = buildFtsQuery(ss.query);
     const pattern = `%${ss.query.toLowerCase()}%`;
     if (ftsQuery) {
       where.push(
         '(a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?) OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
       );
-      binds.push(ftsQuery, pattern);
+      scopeBinds.push(ftsQuery, pattern);
     } else {
       where.push(
         '(LOWER(a.title) LIKE ? OR LOWER(COALESCE(a.summary, \'\')) LIKE ? OR LOWER(COALESCE(a.author, \'\')) LIKE ? OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
       );
-      binds.push(pattern, pattern, pattern, pattern);
+      scopeBinds.push(pattern, pattern, pattern, pattern);
     }
   }
 
   if (body.olderThanMs) {
     where.push('a.published_at <= ?');
-    binds.push(body.olderThanMs);
+    scopeBinds.push(body.olderThanMs);
   }
+
+  const prevUnreadRes = await c.env.DB.prepare(
+    `SELECT a.id AS article_id
+     FROM articles a
+     JOIN subscriptions s ON s.feed_id = a.feed_id
+     JOIN feeds f ON f.id = a.feed_id
+     LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+     WHERE ${where.join(' AND ')} AND ${EFFECTIVE_IS_READ_SQL} = 0
+     LIMIT 2000`
+  )
+    .bind(user.id, ...scopeBinds)
+    .all<{ article_id: string }>();
 
   await c.env.DB.prepare(
     `INSERT INTO user_articles (user_id, article_id, is_read, read_at)
@@ -653,10 +718,69 @@ articleRoutes.post('/mark-all-read', async (c) => {
        is_read = 1,
        read_at = COALESCE(user_articles.read_at, excluded.read_at)`
   )
-    .bind(...binds)
+    .bind(user.id, now, ...scopeBinds)
     .run();
 
-  return c.json({ ok: true });
+  return c.json({
+    ok: true,
+    undo: {
+      kind: 'articles' as const,
+      restoreUnreadIds: (prevUnreadRes.results ?? []).map((r) => r.article_id),
+    },
+  });
+});
+
+articleRoutes.post('/undo-mark-all-read', async (c) => {
+  const user = c.get('user');
+  const body = await c.req
+    .json<{
+      undo?:
+        | {
+            kind: 'watermarks';
+            watermarks: Array<{ subscriptionId: string; markedAllReadAt: number | null }>;
+            restoreUnreadIds: string[];
+          }
+        | {
+            kind: 'articles';
+            restoreUnreadIds: string[];
+          };
+    }>()
+    .catch(() => ({} as { undo?: undefined }));
+
+  const undo = body.undo;
+  if (!undo || (undo.kind !== 'watermarks' && undo.kind !== 'articles')) {
+    return c.json({ error: 'Invalid undo payload' }, 400);
+  }
+
+  const stmts: D1PreparedStatement[] = [];
+
+  if (undo.kind === 'watermarks') {
+    for (const w of (undo.watermarks ?? []).slice(0, 5000)) {
+      stmts.push(
+        c.env.DB.prepare(
+          'UPDATE subscriptions SET marked_all_read_at = ? WHERE id = ? AND user_id = ?'
+        ).bind(w.markedAllReadAt ?? null, w.subscriptionId, user.id)
+      );
+    }
+  }
+
+  for (const articleId of (undo.restoreUnreadIds ?? []).slice(0, 2000)) {
+    stmts.push(
+      c.env.DB.prepare(
+        `INSERT INTO user_articles (user_id, article_id, is_read, read_at)
+         VALUES (?, ?, 0, NULL)
+         ON CONFLICT(user_id, article_id) DO UPDATE SET
+           is_read = 0,
+           read_at = NULL`
+      ).bind(user.id, articleId)
+    );
+  }
+
+  for (let i = 0; i < stmts.length; i += 80) {
+    await c.env.DB.batch(stmts.slice(i, i + 80));
+  }
+
+  return c.json({ ok: true, restoredStatements: stmts.length });
 });
 
 articleRoutes.post('/:id/tags', async (c) => {

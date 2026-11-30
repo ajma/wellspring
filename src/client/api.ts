@@ -1,4 +1,12 @@
 import type { AdminOverview, AdminUserRow } from '../shared/admin';
+import type { AdminCostsReport } from '../shared/costs';
+import type {
+  AdminTelemetryOverview,
+  FeedSuggestion,
+  PopularArticle,
+  PopularWindow,
+  TelemetryEventInput,
+} from '../shared/telemetry';
 import type {
   Article,
   FilterMode,
@@ -19,6 +27,17 @@ import type {
   UserPreferences,
   ViewMode,
 } from '../shared/types';
+
+export type MarkAllReadUndoPayload =
+  | {
+      kind: 'watermarks';
+      watermarks: Array<{ subscriptionId: string; markedAllReadAt: number | null }>;
+      restoreUnreadIds: string[];
+    }
+  | {
+      kind: 'articles';
+      restoreUnreadIds: string[];
+    };
 
 export class ApiError extends Error {
   status: number;
@@ -256,12 +275,17 @@ export const api = {
       body: JSON.stringify({ articleIds, isRead }),
     }),
   markAllRead: (stream: StreamTarget) =>
-    request<{ ok: boolean }>('/api/articles/mark-all-read', {
+    request<{ ok: boolean; undo?: MarkAllReadUndoPayload }>('/api/articles/mark-all-read', {
       method: 'POST',
       body: JSON.stringify({
         streamType: stream.type,
         streamId: 'id' in stream ? stream.id : undefined,
       }),
+    }),
+  undoMarkAllRead: (undo: MarkAllReadUndoPayload) =>
+    request<{ ok: boolean; restoredStatements: number }>('/api/articles/undo-mark-all-read', {
+      method: 'POST',
+      body: JSON.stringify({ undo }),
     }),
   toggleArticleTag: (articleId: string, tagId: string, action: 'add' | 'remove') =>
     request<{ tags: Array<{ id: string; name: string; color: string }> }>(`/api/articles/${articleId}/tags`, {
@@ -376,4 +400,20 @@ export const api = {
   adminRunCron: () => request<{ ok: boolean }>('/api/admin/maintenance/cron', { method: 'POST' }),
   adminPruneSessions: () =>
     request<{ ok: boolean }>('/api/admin/maintenance/sessions', { method: 'POST' }),
+  getAdminTelemetry: () => request<AdminTelemetryOverview>('/api/admin/telemetry'),
+  getAdminCosts: () => request<AdminCostsReport>('/api/admin/costs'),
+
+  // Telemetry & Discover
+  sendTelemetryEvents: (events: TelemetryEventInput[]) =>
+    request<{ ok: boolean; recorded: number }>('/api/telemetry/events', {
+      method: 'POST',
+      body: JSON.stringify({ events }),
+      keepalive: true,
+    }),
+  getPopularArticles: (window: PopularWindow = '7d', limit = 12) =>
+    request<{ window: PopularWindow; articles: PopularArticle[] }>(
+      `/api/discover/popular?window=${encodeURIComponent(window)}&limit=${limit}`
+    ),
+  getFeedSuggestions: (limit = 10) =>
+    request<{ suggestions: FeedSuggestion[] }>(`/api/discover/suggestions?limit=${limit}`),
 };

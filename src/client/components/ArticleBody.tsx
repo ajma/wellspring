@@ -12,6 +12,7 @@ interface ArticleBodyProps {
   alwaysMobilizeFeed?: boolean;
   onToggleMobilized: () => void;
   onToggleAlwaysMobilizeFeed?: () => void;
+  onOutboundClick?: () => void;
   compactHeader?: boolean;
 }
 
@@ -24,6 +25,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
   alwaysMobilizeFeed = false,
   onToggleMobilized,
   onToggleAlwaysMobilizeFeed,
+  onOutboundClick,
   compactHeader = false,
 }) => {
   const htmlToRender = useMemo(() => {
@@ -69,6 +71,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
               href={article.url}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => onOutboundClick?.()}
               className="hover:underline"
               style={{ color: 'var(--text-primary)' }}
             >
@@ -108,7 +111,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
         >
           <span className="inline-flex items-center gap-1.5 font-medium">
             <Sparkles className="w-4 h-4" />
-            Full article extracted via Mobilizer
+            Full text loaded
           </span>
           <button
             type="button"
@@ -137,6 +140,12 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
       <div
         className={`article-prose ${fontFamily === 'serif' ? 'font-serif-reader' : ''}`}
         style={{ fontSize: `${fontSize}px` }}
+        onClick={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('a[href]')) {
+            onOutboundClick?.();
+          }
+        }}
         dangerouslySetInnerHTML={{ __html: htmlToRender }}
       />
 
@@ -145,6 +154,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
           href={article.url}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={() => onOutboundClick?.()}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors"
           style={{
             borderColor: 'var(--border-strong)',
@@ -167,7 +177,8 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
           }}
         >
           <FileText className="w-4 h-4" />
-          {showMobilized ? 'Showing full text' : 'Load full content'} <kbd className="ml-1">w</kbd>
+          <span>{showMobilized ? 'Showing full text' : 'Load full text'}</span>
+          <kbd className="hidden md:inline-flex ml-1">w</kbd>
         </button>
         {onToggleAlwaysMobilizeFeed && (
           <label

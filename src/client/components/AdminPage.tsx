@@ -1,21 +1,30 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
+  Clock,
   Database,
+  DollarSign,
+  ExternalLink,
   FileText,
   KeyRound,
   Loader2,
+  MousePointerClick,
   Play,
   RefreshCw,
   Rss,
   Search,
   Shield,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2,
+  TrendingUp,
   Users,
 } from 'lucide-react';
 import type { AdminOverview, AdminUserRow } from '../../shared/admin';
+import { simulateScaleEconomics, type AdminCostsReport } from '../../shared/costs';
+import type { AdminTelemetryOverview } from '../../shared/telemetry';
 import type { PlanTier, User } from '../../shared/types';
 import { api } from '../api';
 import { formatRelativeTime } from '../utils/format';
@@ -42,14 +51,45 @@ function formatDate(ts: number): string {
   });
 }
 
+function formatDurationShort(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) {
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
+  }
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+function formatUsd(amount: number, signed = false): string {
+  const abs = Math.abs(amount).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (amount < 0) return `-$${abs}`;
+  if (signed && amount > 0) return `+$${abs}`;
+  return `$${abs}`;
+}
+
 export const AdminPage: React.FC<AdminPageProps> = ({
   user,
   onBackToReader,
   onSelfUserUpdated,
   onToast,
 }) => {
-  const [tab, setTab] = useState<'overview' | 'users' | 'feeds'>('overview');
+  const [tab, setTab] = useState<'overview' | 'users' | 'feeds' | 'telemetry' | 'costs'>('overview');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [telemetryData, setTelemetryData] = useState<AdminTelemetryOverview | null>(null);
+  const [loadingTelemetry, setLoadingTelemetry] = useState(false);
+  const [costsData, setCostsData] = useState<AdminCostsReport | null>(null);
+  const [loadingCosts, setLoadingCosts] = useState(false);
+  const [simFree, setSimFree] = useState(100);
+  const [simPlus, setSimPlus] = useState(10);
+  const [simPro, setSimPro] = useState(2);
+  const [simMonths, setSimMonths] = useState(12);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [loadingOverview, setLoadingOverview] = useState(true);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -88,10 +128,58 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     [user.isAdmin, userQuery, planFilter, onToast]
   );
 
+  const loadTelemetry = useCallback(async () => {
+    if (!user.isAdmin) return;
+    setLoadingTelemetry(true);
+    try {
+      const data = await api.getAdminTelemetry();
+      setTelemetryData(data);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load telemetry');
+    } finally {
+      setLoadingTelemetry(false);
+    }
+  }, [user.isAdmin, onToast]);
+
+  const loadCosts = useCallback(async () => {
+    if (!user.isAdmin) return;
+    setLoadingCosts(true);
+    try {
+      const data = await api.getAdminCosts();
+      setCostsData(data);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load resource costs');
+    } finally {
+      setLoadingCosts(false);
+    }
+  }, [user.isAdmin, onToast]);
+
+  const simulatedCosts = useMemo(
+    () =>
+      simulateScaleEconomics({
+        freeUsers: simFree,
+        plusUsers: simPlus,
+        proUsers: simPro,
+        archiveMonths: simMonths,
+        avgArticleDiskBytes: costsData?.usage.avgArticleDiskBytes ?? 10_500,
+      }),
+    [simFree, simPlus, simPro, simMonths, costsData?.usage.avgArticleDiskBytes]
+  );
+
   useEffect(() => {
     if (!user.isAdmin) return;
     void loadOverview();
   }, [user.isAdmin, loadOverview]);
+
+  useEffect(() => {
+    if (!user.isAdmin || tab !== 'telemetry') return;
+    void loadTelemetry();
+  }, [user.isAdmin, tab, loadTelemetry]);
+
+  useEffect(() => {
+    if (!user.isAdmin || tab !== 'costs') return;
+    void loadCosts();
+  }, [user.isAdmin, tab, loadCosts]);
 
   useEffect(() => {
     if (!user.isAdmin || tab !== 'users') return;
@@ -286,6 +374,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               onClick={() => {
                 void loadOverview();
                 if (tab === 'users') void loadUsers();
+                if (tab === 'telemetry') void loadTelemetry();
+                if (tab === 'costs') void loadCosts();
               }}
               disabled={loadingOverview}
               className="touch-icon-btn p-2 sm:px-2.5 sm:py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
@@ -308,7 +398,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         </div>
 
         {/* Navigation tabs */}
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex items-center gap-5 border-t text-xs font-medium" style={{ borderColor: 'var(--border)' }}>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex items-center gap-5 border-t text-xs font-medium overflow-x-auto" style={{ borderColor: 'var(--border)' }}>
           {(
             [
               { id: 'overview', label: 'Overview', Icon: Database },
@@ -319,6 +409,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 Icon: Rss,
                 count: overview?.feeds.failing,
                 alert: Boolean(overview && overview.feeds.failing > 0),
+              },
+              {
+                id: 'telemetry',
+                label: 'Telemetry',
+                Icon: Activity,
+                count: telemetryData?.totals.events24h,
+              },
+              {
+                id: 'costs',
+                label: 'Costs & Margins',
+                Icon: DollarSign,
               },
             ] as const
           ).map((item) => {
@@ -446,7 +547,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span>+{overview.articles.last7d.toLocaleString()} (7d)</span>
                       </div>
                       <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                        Mobilized cached: {overview.articles.mobilized.toLocaleString()} · Today: {overview.articles.mobilizationsToday}
+                        Full-text cached: {overview.articles.mobilized.toLocaleString()} · Today: {overview.articles.mobilizationsToday}
                       </div>
                     </div>
 
@@ -740,7 +841,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 {u.feedsCount} feeds · {u.foldersCount} folders · {u.tagsCount} tags
                               </div>
                               <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                                {u.rulesCount} rules · {u.starredCount} starred · {u.mobilizationsToday} mob today
+                                {u.rulesCount} rules · {u.starredCount} starred · {u.mobilizationsToday} full-text today
                               </div>
                             </td>
 
@@ -867,6 +968,667 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* TELEMETRY TAB (dedicated ANALYTICS_DB) */}
+        {tab === 'telemetry' && (
+          <div className="space-y-6">
+            {loadingTelemetry && !telemetryData ? (
+              <div className="py-16 flex items-center justify-center gap-2 text-sm" style={{ color: 'var(--text-muted)' }}>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Loading telemetry from wellspring-analytics…</span>
+              </div>
+            ) : telemetryData ? (
+              <>
+                {/* Top KPI cards */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span>Events (7d)</span>
+                      <Activity className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="mt-2 text-2xl font-semibold tabular-nums">
+                      {telemetryData.totals.events7d.toLocaleString()}
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {telemetryData.totals.events24h.toLocaleString()} in last 24h ·{' '}
+                      {telemetryData.totals.eventsTotal.toLocaleString()} all-time
+                    </div>
+                  </div>
+
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span>Reading time (7d)</span>
+                      <Clock className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="mt-2 text-2xl font-semibold tabular-nums">
+                      {formatDurationShort(telemetryData.totals.totalReadSec7d)}
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      Avg {formatDurationShort(telemetryData.totals.avgReadSecPerArticle7d)} per opened article
+                    </div>
+                  </div>
+
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span>Opens &amp; Clicks (7d)</span>
+                      <MousePointerClick className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="mt-2 text-2xl font-semibold tabular-nums">
+                      {telemetryData.totals.opens7d.toLocaleString()}
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {telemetryData.totals.outboundClicks7d.toLocaleString()} outbound site clicks
+                    </div>
+                  </div>
+
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span>Active readers (7d)</span>
+                      <Users className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="mt-2 text-2xl font-semibold tabular-nums">
+                      {telemetryData.totals.activeReaders7d.toLocaleString()}
+                    </div>
+                    <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Stored in wellspring-analytics D1
+                    </div>
+                  </div>
+                </div>
+
+                {/* Top Articles (7d) */}
+                <div
+                  className="rounded-xl border overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                >
+                  <div
+                    className="px-4 py-3 border-b flex items-center justify-between"
+                    style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+                  >
+                    <h2 className="text-sm font-semibold">Most Popular Articles (7 days)</h2>
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Ranked by readers, dwell time, clicks &amp; stars
+                    </span>
+                  </div>
+                  {telemetryData.topArticles7d.length === 0 ? (
+                    <div className="p-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                      No article telemetry recorded in the last 7 days yet. Open and read articles to see live metrics.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead>
+                          <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                            <th className="py-2.5 px-4 font-medium">Article</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Readers</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Opens</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Clicks</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Avg Read</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Total Time</th>
+                            <th className="py-2.5 px-4 font-medium text-right">Score</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {telemetryData.topArticles7d.map((art) => (
+                            <tr
+                              key={art.articleId}
+                              className="border-t hover:bg-[var(--bg-hover)]/40"
+                              style={{ borderColor: 'var(--border)' }}
+                            >
+                              <td className="py-2.5 px-4 max-w-md">
+                                <a
+                                  href={art.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-medium hover:underline inline-flex items-center gap-1 max-w-full"
+                                >
+                                  <span className="truncate">{art.title}</span>
+                                  <ExternalLink className="w-3 h-3 shrink-0 opacity-60" />
+                                </a>
+                                <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                  {art.feedTitle}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">{art.uniqueReaders}</td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">{art.opens}</td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">{art.outboundClicks}</td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">
+                                {formatDurationShort(art.avgReadSec)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">
+                                {formatDurationShort(art.totalReadSec)}
+                              </td>
+                              <td
+                                className="py-2.5 px-4 text-right font-semibold tabular-nums"
+                                style={{ color: 'var(--accent)' }}
+                              >
+                                {art.score.toFixed(1)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Top Feeds (30d) */}
+                <div
+                  className="rounded-xl border overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                >
+                  <div
+                    className="px-4 py-3 border-b flex items-center justify-between"
+                    style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+                  >
+                    <h2 className="text-sm font-semibold">Most Engaging Feeds (30 days)</h2>
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Powers personalized site suggestions
+                    </span>
+                  </div>
+                  {telemetryData.topFeeds30d.length === 0 ? (
+                    <div className="p-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                      No feed engagement recorded in the last 30 days yet.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border-collapse">
+                        <thead>
+                          <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                            <th className="py-2.5 px-4 font-medium">Feed</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Subscribers</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Readers</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Opens</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Clicks</th>
+                            <th className="py-2.5 px-3 font-medium text-right">Avg Read</th>
+                            <th className="py-2.5 px-4 font-medium text-right">Total Time</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {telemetryData.topFeeds30d.map((f) => (
+                            <tr
+                              key={f.feedId}
+                              className="border-t hover:bg-[var(--bg-hover)]/40"
+                              style={{ borderColor: 'var(--border)' }}
+                            >
+                              <td className="py-2.5 px-4 max-w-md">
+                                <div className="font-medium truncate">{f.title}</div>
+                                <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                  {f.feedUrl}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">{f.subscriberCount}</td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">{f.uniqueReaders}</td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">{f.opens}</td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">{f.outboundClicks}</td>
+                              <td className="py-2.5 px-3 text-right tabular-nums">
+                                {formatDurationShort(f.avgReadSec)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right tabular-nums">
+                                {formatDurationShort(f.totalReadSec)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : null}
+          </div>
+        )}
+
+        {/* COSTS & MARGINS TAB */}
+        {tab === 'costs' && (
+          <div className="space-y-6">
+            {loadingCosts && !costsData ? (
+              <div className="py-16 flex items-center justify-center gap-2 text-sm" style={{ color: 'var(--text-muted)' }}>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Measuring Cloudflare Workers, D1 &amp; billing costs…</span>
+              </div>
+            ) : costsData ? (
+              <>
+                {/* Top Cost & Margin KPI Cards */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span>Est. Monthly Cost</span>
+                      <DollarSign className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="mt-2 text-2xl font-semibold tabular-nums">
+                      {formatUsd(costsData.costs.totalMonthlyUsd)}
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {formatUsd(costsData.costs.totalAnnualUsd)}/yr ·{' '}
+                      {costsData.costs.cloudflareOverageMonthlyUsd > 0
+                        ? `${formatUsd(costsData.costs.cloudflareOverageMonthlyUsd)} CF overage`
+                        : '$0.00 CF overage'}
+                    </div>
+                  </div>
+
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span>Monthly Revenue</span>
+                      <TrendingUp className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="mt-2 text-2xl font-semibold tabular-nums">
+                      {formatUsd(costsData.revenue.mrrUsd)}
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {formatUsd(costsData.revenue.arrUsd)}/yr · {costsData.usage.plusUsers} Plus ·{' '}
+                      {costsData.usage.proUsers} Pro
+                    </div>
+                  </div>
+
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span>Net Profit / Margin</span>
+                      <Activity
+                        className="w-4 h-4"
+                        style={{
+                          color:
+                            costsData.margins.netProfitMonthlyUsd >= 0
+                              ? 'var(--accent)'
+                              : 'var(--danger)',
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="mt-2 text-2xl font-semibold tabular-nums"
+                      style={{
+                        color:
+                          costsData.margins.netProfitMonthlyUsd >= 0
+                            ? 'var(--text-primary)'
+                            : 'var(--danger)',
+                      }}
+                    >
+                      {formatUsd(costsData.margins.netProfitMonthlyUsd, true)}
+                      <span className="text-xs font-normal ml-1" style={{ color: 'var(--text-muted)' }}>
+                        /mo
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {costsData.margins.grossMarginPct !== null
+                        ? `${costsData.margins.grossMarginPct.toFixed(1)}% margin`
+                        : 'No paid revenue yet'}{' '}
+                      · Break-even: {costsData.costs.plusUsersToBreakEven} Plus
+                    </div>
+                  </div>
+
+                  <div
+                    className="rounded-xl border p-4"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <span>Cost per User</span>
+                      <Users className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                    </div>
+                    <div className="mt-2 text-2xl font-semibold tabular-nums">
+                      {formatUsd(costsData.costs.costPerUserMonthlyUsd)}
+                      <span className="text-xs font-normal ml-1" style={{ color: 'var(--text-muted)' }}>
+                        /mo
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {costsData.usage.totalUsers} users · ~
+                      {(costsData.usage.avgArticleDiskBytes / 1024).toFixed(1)} KB/article
+                    </div>
+                  </div>
+                </div>
+
+                {/* Itemized Resource Cost Breakdown */}
+                <div
+                  className="rounded-xl border overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                >
+                  <div
+                    className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2"
+                    style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+                  >
+                    <h2 className="text-sm font-semibold">Itemized Resource Cost Breakdown</h2>
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Live estimates from wellspring-db &amp; wellspring-analytics at Cloudflare Workers Paid rates
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border-collapse">
+                      <thead>
+                        <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                          <th className="py-2.5 px-4 font-medium">Resource</th>
+                          <th className="py-2.5 px-3 font-medium">Current Usage</th>
+                          <th className="py-2.5 px-3 font-medium">Included / Rate</th>
+                          <th className="py-2.5 px-3 font-medium text-right">Monthly</th>
+                          <th className="py-2.5 px-4 font-medium text-right">Annual</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {costsData.lineItems.map((item) => (
+                          <tr
+                            key={item.id}
+                            className="border-t hover:bg-[var(--bg-hover)]/40"
+                            style={{ borderColor: 'var(--border)' }}
+                          >
+                            <td className="py-2.5 px-4 font-medium">
+                              <div className="flex items-center gap-2">
+                                <span>{item.label}</span>
+                                {item.category === 'cloudflare' && !item.isOverage && (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                                    style={{
+                                      backgroundColor: 'var(--accent-subtle)',
+                                      color: 'var(--accent)',
+                                    }}
+                                  >
+                                    Included
+                                  </span>
+                                )}
+                                {item.isOverage && (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                                    style={{
+                                      backgroundColor: 'rgba(217, 119, 6, 0.14)',
+                                      color: 'var(--star)',
+                                    }}
+                                  >
+                                    Overage
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                              {item.usageLabel}
+                            </td>
+                            <td className="py-2.5 px-3" style={{ color: 'var(--text-muted)' }}>
+                              {item.allowanceLabel}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-medium tabular-nums">
+                              {formatUsd(item.monthlyUsd)}
+                            </td>
+                            <td
+                              className="py-2.5 px-4 text-right tabular-nums"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {formatUsd(item.annualUsd)}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr
+                          className="border-t-2 font-semibold"
+                          style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-chrome)' }}
+                        >
+                          <td className="py-3 px-4" colSpan={3}>
+                            Total Estimated Operating Cost
+                          </td>
+                          <td className="py-3 px-3 text-right tabular-nums">
+                            {formatUsd(costsData.costs.totalMonthlyUsd)}
+                          </td>
+                          <td className="py-3 px-4 text-right tabular-nums">
+                            {formatUsd(costsData.costs.totalAnnualUsd)}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Cloudflare Quota & Database Cap Meters */}
+                <div
+                  className="rounded-xl border p-4 sm:p-5 space-y-4"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold">Cloudflare Quotas &amp; D1 Database Caps</h2>
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Each D1 database has a 10 GB max limit
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {costsData.quotas.map((q) => {
+                      const barColor =
+                        q.severity === 'danger'
+                          ? 'var(--danger)'
+                          : q.severity === 'warn'
+                            ? 'var(--star)'
+                            : 'var(--accent)';
+                      return (
+                        <div
+                          key={q.id}
+                          className="rounded-lg border p-3 space-y-1.5"
+                          style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium truncate">{q.label}</span>
+                            <span className="font-semibold tabular-nums shrink-0" style={{ color: barColor }}>
+                              {q.pct.toFixed(1)}%
+                            </span>
+                          </div>
+                          <div
+                            className="h-2 rounded-full overflow-hidden"
+                            style={{ backgroundColor: 'var(--bg-canvas)' }}
+                          >
+                            <div
+                              className="h-full rounded-full transition-all"
+                              style={{
+                                width: `${Math.max(q.pct > 0 ? 1.5 : 0, Math.min(100, q.pct))}%`,
+                                backgroundColor: barColor,
+                              }}
+                            />
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            {q.note}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Interactive What-If Scale & Margin Simulator */}
+                <div
+                  className="rounded-xl border overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                >
+                  <div
+                    className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2"
+                    style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <SlidersHorizontal className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                      <h2 className="text-sm font-semibold">Scale &amp; Margin Simulator</h2>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {[
+                        { label: '10 users (2 Plus)', f: 8, p: 2, pr: 0, m: 12 },
+                        { label: '100 Free + 10 Plus', f: 100, p: 10, pr: 0, m: 12 },
+                        { label: '500 users (10% paid)', f: 450, p: 35, pr: 15, m: 12 },
+                        { label: '2,000 users (Yr 2)', f: 1800, p: 150, pr: 50, m: 24 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setSimFree(preset.f);
+                            setSimPlus(preset.p);
+                            setSimPro(preset.pr);
+                            setSimMonths(preset.m);
+                          }}
+                          className="px-2 py-1 rounded border hover:bg-[var(--bg-hover)] cursor-pointer"
+                          style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-canvas)' }}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-4 sm:p-5 space-y-5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <label className="block space-y-1 text-xs">
+                        <span style={{ color: 'var(--text-muted)' }}>Free users ($0)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000}
+                          value={simFree}
+                          onChange={(e) => setSimFree(Math.max(0, Number(e.target.value) || 0))}
+                          className="w-full px-2.5 py-1.5 rounded-md border text-sm tabular-nums outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-strong)',
+                            color: 'var(--text-primary)',
+                          }}
+                        />
+                      </label>
+                      <label className="block space-y-1 text-xs">
+                        <span style={{ color: 'var(--text-muted)' }}>Plus users ($48/yr)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000}
+                          value={simPlus}
+                          onChange={(e) => setSimPlus(Math.max(0, Number(e.target.value) || 0))}
+                          className="w-full px-2.5 py-1.5 rounded-md border text-sm tabular-nums outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-strong)',
+                            color: 'var(--text-primary)',
+                          }}
+                        />
+                      </label>
+                      <label className="block space-y-1 text-xs">
+                        <span style={{ color: 'var(--text-muted)' }}>Pro users ($89/yr)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000}
+                          value={simPro}
+                          onChange={(e) => setSimPro(Math.max(0, Number(e.target.value) || 0))}
+                          className="w-full px-2.5 py-1.5 rounded-md border text-sm tabular-nums outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-strong)',
+                            color: 'var(--text-primary)',
+                          }}
+                        />
+                      </label>
+                      <label className="block space-y-1 text-xs">
+                        <span style={{ color: 'var(--text-muted)' }}>Archive age (months)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          value={simMonths}
+                          onChange={(e) =>
+                            setSimMonths(Math.max(1, Math.min(60, Number(e.target.value) || 1)))
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-md border text-sm tabular-nums outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-strong)',
+                            color: 'var(--text-primary)',
+                          }}
+                        />
+                      </label>
+                    </div>
+
+                    <div
+                      className="grid grid-cols-2 lg:grid-cols-5 gap-3 p-3.5 rounded-lg border text-xs"
+                      style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+                    >
+                      <div>
+                        <div style={{ color: 'var(--text-muted)' }}>Projected Revenue</div>
+                        <div className="mt-1 text-base font-semibold tabular-nums">
+                          {formatUsd(simulatedCosts.revenue.arrUsd)}/yr
+                        </div>
+                        <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {formatUsd(simulatedCosts.revenue.mrrUsd)}/mo
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ color: 'var(--text-muted)' }}>Projected Cost</div>
+                        <div className="mt-1 text-base font-semibold tabular-nums">
+                          {formatUsd(simulatedCosts.costs.totalAnnualUsd)}/yr
+                        </div>
+                        <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {formatUsd(simulatedCosts.costs.totalMonthlyUsd)}/mo (CF overage{' '}
+                          {formatUsd(simulatedCosts.costs.cloudflareOverageMonthlyUsd)})
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ color: 'var(--text-muted)' }}>Projected Profit</div>
+                        <div
+                          className="mt-1 text-base font-semibold tabular-nums"
+                          style={{
+                            color:
+                              simulatedCosts.margins.netProfitAnnualUsd >= 0
+                                ? 'var(--accent)'
+                                : 'var(--danger)',
+                          }}
+                        >
+                          {formatUsd(simulatedCosts.margins.netProfitAnnualUsd, true)}/yr
+                        </div>
+                        <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {formatUsd(simulatedCosts.margins.netProfitMonthlyUsd, true)}/mo
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ color: 'var(--text-muted)' }}>Net Margin</div>
+                        <div className="mt-1 text-base font-semibold tabular-nums">
+                          {simulatedCosts.margins.grossMarginPct !== null
+                            ? `${simulatedCosts.margins.grossMarginPct.toFixed(1)}%`
+                            : '—'}
+                        </div>
+                        <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          ~{simulatedCosts.usage.totalFeeds.toLocaleString()} unique feeds
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ color: 'var(--text-muted)' }}>Est. Main DB Size</div>
+                        <div
+                          className="mt-1 text-base font-semibold tabular-nums"
+                          style={{
+                            color:
+                              simulatedCosts.usage.mainDbEstimatedBytes > 8 * 1024 ** 3
+                                ? 'var(--danger)'
+                                : 'var(--text-primary)',
+                          }}
+                        >
+                          {(simulatedCosts.usage.mainDbEstimatedBytes / 1024 ** 3).toFixed(2)} GB
+                        </div>
+                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {simulatedCosts.usage.mainDbEstimatedBytes > 10 * 1024 ** 3
+                            ? 'Exceeds 10 GB D1 cap — offload HTML to R2'
+                            : 'Within 10 GB single-D1 cap'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </>
+            ) : null}
           </div>
         )}
       </main>

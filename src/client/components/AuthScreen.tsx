@@ -7,12 +7,16 @@ interface AuthScreenProps {
   initialMode?: 'login' | 'register';
   onAuthenticated: (user: User) => void;
   onOpenPricing: () => void;
+  onOpenHome?: () => void;
+  onModeChange?: (mode: 'login' | 'register') => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   initialMode = 'login',
   onAuthenticated,
   onOpenPricing,
+  onOpenHome,
+  onModeChange,
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [email, setEmail] = useState('');
@@ -49,7 +53,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
       >
         <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
+          <a
+            href="/"
+            onClick={(e) => {
+              if (onOpenHome) {
+                e.preventDefault();
+                onOpenHome();
+              }
+            }}
+            className="flex items-center gap-2.5"
+          >
             <div
               className="w-8 h-8 rounded-md flex items-center justify-center text-white"
               style={{ backgroundColor: 'var(--accent)' }}
@@ -57,18 +70,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <Rss className="w-[18px] h-[18px]" />
             </div>
             <span className="font-semibold text-base tracking-tight">Wellspring Reader</span>
-          </div>
-          <a
-            href="/pricing"
-            onClick={(e) => {
-              e.preventDefault();
-              onOpenPricing();
-            }}
-            className="text-xs font-medium px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Pricing
           </a>
+          <div className="flex items-center gap-1">
+            {onOpenHome && (
+              <a
+                href="/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenHome();
+                }}
+                className="text-xs font-medium px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Home
+              </a>
+            )}
+            <a
+              href="/pricing"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenPricing();
+              }}
+              className="text-xs font-medium px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Pricing
+            </a>
+          </div>
         </div>
 
         <div className="my-12 max-w-md">
@@ -86,17 +114,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div>
                 <div className="text-sm font-medium">All five layouts, remembered per feed</div>
                 <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  Switch instantly between List (<kbd>1</kbd>), Expanded (<kbd>2</kbd>), Column (<kbd>3</kbd>),
-                  Card (<kbd>4</kbd>), and Magazine (<kbd>5</kbd>).
+                  Switch instantly between List
+                  <span className="hidden md:inline"> (<kbd>1</kbd>)</span>, Expanded
+                  <span className="hidden md:inline"> (<kbd>2</kbd>)</span>, Column
+                  <span className="hidden md:inline"> (<kbd>3</kbd>)</span>, Card
+                  <span className="hidden md:inline"> (<kbd>4</kbd>)</span>, and Magazine
+                  <span className="hidden md:inline"> (<kbd>5</kbd>)</span>.
                 </div>
               </div>
             </div>
-            <div className="flex items-start gap-3">
+            <div className="hidden md:flex items-start gap-3">
               <Keyboard className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--accent)' }} />
               <div>
                 <div className="text-sm font-medium">Full keyboard workflow</div>
                 <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  Navigate with <kbd>j</kbd>/<kbd>k</kbd>/<kbd>Space</kbd>, mobilize full text with <kbd>w</kbd>,
+                  Navigate with <kbd>j</kbd>/<kbd>k</kbd>/<kbd>Space</kbd>, load full text with <kbd>w</kbd>,
                   jump anywhere with <kbd>.</kbd> Quick Access or <kbd>g</kbd> chords.
                 </div>
               </div>
@@ -113,7 +145,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </div>
 
-        <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+        <div className="hidden md:block text-xs" style={{ color: 'var(--text-muted)' }}>
           Press <kbd>?</kbd> anytime after signing in to open the full shortcuts guide.
         </div>
       </div>
@@ -141,6 +173,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               onClick={() => {
                 setMode('login');
                 setError(null);
+                onModeChange?.('login');
               }}
               className="py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer"
               style={{
@@ -155,6 +188,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               onClick={() => {
                 setMode('register');
                 setError(null);
+                onModeChange?.('register');
               }}
               className="py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer"
               style={{

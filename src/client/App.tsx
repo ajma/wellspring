@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Inbox } from 'lucide-react';
+import { AlertTriangle, Loader2, Inbox, Undo2 } from 'lucide-react';
 import {
   DEFAULT_PREFERENCES,
   canMarkArticleUnread,
@@ -13,10 +13,18 @@ import {
   type ViewMode,
 } from '../shared/types';
 import { VIEW_LABELS } from '../shared/shortcuts';
-import { api } from './api';
+import { api, type MarkAllReadUndoPayload } from './api';
 import { openUrlInNewTab } from './utils/format';
-import { buildReaderUrl, isAdminPath, isPricingPath, parseReaderUrl } from './utils/router';
+import {
+  buildReaderUrl,
+  getAuthPathMode,
+  isAdminPath,
+  isHomePath,
+  isPricingPath,
+  parseReaderUrl,
+} from './utils/router';
 import { AuthScreen } from './components/AuthScreen';
+import { HomePage } from './components/HomePage';
 import { PricingPage } from './components/PricingPage';
 import { AdminPage } from './components/AdminPage';
 import { Sidebar, buildSidebarNavItems, streamKey } from './components/Sidebar';
@@ -34,9 +42,11 @@ import { ShortcutsModal } from './components/ShortcutsModal';
 import { AddFeedModal } from './components/AddFeedModal';
 import { RulesModal } from './components/RulesModal';
 import { PreferencesModal } from './components/PreferencesModal';
-import { ToastStack, type ToastItem } from './components/ToastStack';
+import { ToastStack, type ToastAction, type ToastItem } from './components/ToastStack';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useMarkReadOnScroll } from './hooks/useMarkReadOnScroll';
+import { useReadingTelemetry, type ActiveReadingTarget } from './hooks/useReadingTelemetry';
+import type { PopularArticle, TelemetrySurface } from '../shared/telemetry';
 
 const EMPTY_SIDEBAR: SidebarSnapshot = {
   folders: [],
@@ -62,7 +72,21 @@ export const App: React.FC = () => {
   const [showAdmin, setShowAdmin] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isAdminPath(window.location.pathname) : false
   );
-  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
+  const [showMarketingHome, setShowMarketingHome] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? (window.location.pathname.replace(/\/+$/, '') || '/') === '/home'
+      : false
+  );
+  const [showAuthScreen, setShowAuthScreen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (isPricingPath(window.location.pathname) || isHomePath(window.location.pathname)) {
+      return false;
+    }
+    return true;
+  });
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>(() =>
+    typeof window !== 'undefined' ? getAuthPathMode(window.location.pathname) ?? 'login' : 'login'
+  );
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [sidebar, setSidebar] = useState<SidebarSnapshot>(EMPTY_SIDEBAR);
   const [sidebarLoaded, setSidebarLoaded] = useState(false);
@@ -111,6 +135,18 @@ export const App: React.FC = () => {
   const [showRules, setShowRules] = useState(false);
   const [showPreferences, setShowPreferences] = useState(false);
   const [tagPopoverArticleId, setTagPopoverArticleId] = useState<string | null>(null);
+  const [pendingMarkAllConfirm, setPendingMarkAllConfirm] = useState<{
+    stream: StreamTarget;
+    title: string;
+    count: number;
+    approximate: boolean;
+  } | null>(null);
+  const [lastMarkAllUndo, setLastMarkAllUndo] = useState<{
+    streamKey: string;
+    title: string;
+    undo: MarkAllReadUndoPayload;
+  } | null>(null);
+  const [undoingMarkAll, setUndoingMarkAll] = useState(false);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 767px)');
@@ -129,13 +165,21 @@ export const App: React.FC = () => {
   const modalScrollRef = useRef<HTMLDivElement | null>(null);
   const toastIdRef = useRef(0);
 
-  const pushToast = useCallback((message: string) => {
-    const id = ++toastIdRef.current;
-    setToasts((prev) => [...prev.slice(-2), { id, message }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 2400);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const pushToast = useCallback(
+    (message: string, options?: { action?: ToastAction; durationMs?: number }) => {
+      const id = ++toastIdRef.current;
+      const duration = options?.durationMs ?? (options?.action ? 10_000 : 2400);
+      setToasts((prev) => [...prev.slice(-2), { id, message, action: options?.action }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, duration);
+    },
+    []
+  );
 
   // Theme application
   useEffect(() => {
@@ -402,6 +446,7 @@ export const App: React.FC = () => {
   const openPricingPage = useCallback(() => {
     setMobileSidebarOpen(false);
     setShowAdmin(false);
+    setShowMarketingHome(false);
     setShowPricing(true);
     if (!isPricingPath(window.location.pathname)) {
       window.history.pushState(null, '', '/pricing');
@@ -412,6 +457,7 @@ export const App: React.FC = () => {
   const openAdminPage = useCallback(() => {
     setMobileSidebarOpen(false);
     setShowPricing(false);
+    setShowMarketingHome(false);
     setShowAdmin(true);
     if (!isAdminPath(window.location.pathname)) {
       window.history.pushState(null, '', '/admin');
@@ -419,18 +465,36 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0 });
   }, []);
 
-  const closePricingToAuth = useCallback((mode: 'login' | 'register') => {
+  const openHomePage = useCallback((loggedIn = false) => {
+    setShowPricing(false);
+    setShowAdmin(false);
+    setShowAuthScreen(false);
+    setShowMarketingHome(loggedIn);
+    const targetPath = loggedIn ? '/home' : '/';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const openAuthPage = useCallback((mode: 'login' | 'register') => {
     setAuthInitialMode(mode);
     setShowPricing(false);
     setShowAdmin(false);
-    if (isPricingPath(window.location.pathname) || isAdminPath(window.location.pathname)) {
-      window.history.pushState(null, '', '/');
+    setShowMarketingHome(false);
+    setShowAuthScreen(true);
+    const targetPath = mode === 'register' ? '/signup' : '/login';
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
     }
+    window.scrollTo({ top: 0 });
   }, []);
 
   const closeStandaloneToReader = useCallback(() => {
     setShowPricing(false);
     setShowAdmin(false);
+    setShowMarketingHome(false);
+    setShowAuthScreen(false);
     const readerUrl = buildReaderUrl({
       stream: activeStreamRef.current,
       articleId: null,
@@ -439,29 +503,60 @@ export const App: React.FC = () => {
       sort: preferencesRef.current.sortOrder,
       q: debouncedQueryRef.current,
     });
-    if (isPricingPath(window.location.pathname) || isAdminPath(window.location.pathname)) {
+    if (
+      isPricingPath(window.location.pathname) ||
+      isAdminPath(window.location.pathname) ||
+      isHomePath(window.location.pathname) ||
+      getAuthPathMode(window.location.pathname) !== null
+    ) {
       window.history.pushState(null, '', readerUrl);
     }
   }, []);
 
   useEffect(() => {
     const onPopState = () => {
-      if (isPricingPath(window.location.pathname)) {
+      const path = window.location.pathname;
+      const cleanPath = path.replace(/\/+$/, '') || '/';
+      if (isPricingPath(path)) {
         setShowAdmin(false);
+        setShowMarketingHome(false);
         setShowPricing(true);
         setMobileSidebarOpen(false);
         return;
       }
-      if (isAdminPath(window.location.pathname)) {
+      if (isAdminPath(path)) {
         setShowPricing(false);
+        setShowMarketingHome(false);
         setShowAdmin(true);
+        setMobileSidebarOpen(false);
+        return;
+      }
+      if (cleanPath === '/home') {
+        setShowPricing(false);
+        setShowAdmin(false);
+        setShowAuthScreen(false);
+        setShowMarketingHome(true);
         setMobileSidebarOpen(false);
         return;
       }
 
       setShowPricing(false);
       setShowAdmin(false);
-      if (!user) return;
+      setShowMarketingHome(false);
+
+      if (!user) {
+        const authMode = getAuthPathMode(path);
+        if (authMode) {
+          setAuthInitialMode(authMode);
+          setShowAuthScreen(true);
+        } else if (isHomePath(path)) {
+          setShowAuthScreen(false);
+        } else {
+          setAuthInitialMode('login');
+          setShowAuthScreen(true);
+        }
+        return;
+      }
 
       const parsed = parseReaderUrl(window.location.pathname, window.location.search);
       isApplyingPopstateRef.current = true;
@@ -636,6 +731,7 @@ export const App: React.FC = () => {
         },
       }));
       pushToast(nextStar ? 'Starred' : 'Removed star');
+      if (nextStar) telemetryRef.current.trackStar(article.id, article.feedId);
       try {
         await api.setArticleStarred(article.id, nextStar);
       } catch {
@@ -661,6 +757,7 @@ export const App: React.FC = () => {
         },
       }));
       pushToast(nextReadLater ? 'Saved to Read Later' : 'Removed from Read Later');
+      if (nextReadLater) telemetryRef.current.trackReadLater(article.id, article.feedId);
       try {
         await api.setArticleReadLater(article.id, nextReadLater);
       } catch {
@@ -733,7 +830,7 @@ export const App: React.FC = () => {
         ),
       }));
       pushToast(
-        next ? `Always mobilizing "${sub.title}"` : `Disabled auto-mobilize for "${sub.title}"`
+        next ? `Auto full text enabled for "${sub.title}"` : `Auto full text disabled for "${sub.title}"`
       );
       try {
         const res = await api.updateSubscription(sub.id, { alwaysMobilize: next });
@@ -768,6 +865,7 @@ export const App: React.FC = () => {
 
       if (article.fullContentHtml) {
         setMobilizedIds((prev) => new Set(prev).add(article.id));
+        telemetryRef.current.trackMobilize(article.id, article.feedId);
         pushToast('Showing full article');
         return;
       }
@@ -779,6 +877,7 @@ export const App: React.FC = () => {
           prev.map((a) => (a.id === article.id ? { ...a, fullContentHtml: res.fullContentHtml } : a))
         );
         setMobilizedIds((prev) => new Set(prev).add(article.id));
+        telemetryRef.current.trackMobilize(article.id, article.feedId);
         pushToast('Full article loaded');
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Could not extract full article');
@@ -831,6 +930,24 @@ export const App: React.FC = () => {
     [articles, expandedArticleId, preferences.markReadOnOpen, setArticleReadState]
   );
 
+  const handleUndoMarkAllRead = useCallback(
+    async (undoPayload: MarkAllReadUndoPayload) => {
+      if (undoingMarkAll) return;
+      setUndoingMarkAll(true);
+      setLastMarkAllUndo(null);
+      try {
+        await api.undoMarkAllRead(undoPayload);
+        await Promise.all([refreshSidebar(), loadArticles(null, false)]);
+        pushToast('Restored unread articles');
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Could not undo mark all read');
+      } finally {
+        setUndoingMarkAll(false);
+      }
+    },
+    [undoingMarkAll, refreshSidebar, loadArticles, pushToast]
+  );
+
   const handleMarkBatchDirection = useCallback(
     async (index: number, direction: 'above' | 'below') => {
       if (index < 0 || index >= articles.length) return;
@@ -840,32 +957,109 @@ export const App: React.FC = () => {
         pushToast(`Nothing unread ${direction}`);
         return;
       }
-      const idSet = new Set(unreadTargets.map((a) => a.id));
+      const ids = unreadTargets.map((a) => a.id);
+      const idSet = new Set(ids);
       setArticles((prev) => prev.map((a) => (idSet.has(a.id) ? { ...a, isRead: true } : a)));
-      pushToast(`Marked ${unreadTargets.length} ${direction} as read`);
-      await api.markBatchRead(unreadTargets.map((a) => a.id), true);
+      await api.markBatchRead(ids, true);
       void refreshSidebar();
+      pushToast(`Marked ${unreadTargets.length} ${direction} as read`, {
+        durationMs: 10_000,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void handleUndoMarkAllRead({ kind: 'articles', restoreUnreadIds: ids });
+          },
+        },
+      });
     },
-    [articles, pushToast, refreshSidebar]
+    [articles, pushToast, refreshSidebar, handleUndoMarkAllRead]
+  );
+
+  const executeMarkAllRead = useCallback(
+    async (targetStream: StreamTarget, targetTitle: string) => {
+      if (targetStream.type === 'dashboard') return;
+      setArticles((prev) => prev.map((a) => ({ ...a, isRead: true })));
+      try {
+        const res = await api.markAllRead(targetStream);
+        await refreshSidebar();
+        if (
+          preferences.filterMode === 'unread' &&
+          targetStream.type !== 'starred' &&
+          targetStream.type !== 'read_later'
+        ) {
+          setArticles([]);
+          setSelectedIndex(-1);
+          setExpandedArticleId(null);
+          setOverlayOpen(false);
+        }
+        const undoPayload = res.undo;
+        if (undoPayload) {
+          setLastMarkAllUndo({
+            streamKey: streamKey(targetStream),
+            title: targetTitle,
+            undo: undoPayload,
+          });
+          pushToast(`Marked all read in ${targetTitle}`, {
+            durationMs: 10_000,
+            action: {
+              label: 'Undo',
+              onClick: () => {
+                void handleUndoMarkAllRead(undoPayload);
+              },
+            },
+          });
+        } else {
+          pushToast(`Marked all read in ${targetTitle}`);
+        }
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Failed to mark all as read');
+        await Promise.all([refreshSidebar(), loadArticles(null, false)]);
+      }
+    },
+    [preferences.filterMode, refreshSidebar, pushToast, handleUndoMarkAllRead, loadArticles]
+  );
+
+  const getStreamUnreadEstimate = useCallback(
+    (target: StreamTarget): { count: number; approximate: boolean } => {
+      if (target.type === 'all') {
+        return { count: sidebar.counts.allUnread, approximate: false };
+      }
+      if (target.type === 'folder') {
+        const folder = sidebar.folders.find((f) => f.id === target.id);
+        return { count: folder?.unreadCount ?? 0, approximate: false };
+      }
+      if (target.type === 'feed') {
+        const sub = sidebar.subscriptions.find((s) => s.feedId === target.id);
+        return { count: sub?.unreadCount ?? 0, approximate: false };
+      }
+      if (target.type === 'saved_search') {
+        const ss = sidebar.savedSearches.find((s) => s.id === target.id);
+        return { count: ss?.unreadCount ?? 0, approximate: false };
+      }
+      const loadedUnread = articles.filter((a) => !a.isRead).length;
+      return { count: loadedUnread, approximate: hasMore };
+    },
+    [sidebar, articles, hasMore]
   );
 
   const handleMarkAllRead = useCallback(async () => {
     if (activeStream.type === 'dashboard') return;
-    setArticles((prev) => prev.map((a) => ({ ...a, isRead: true })));
-    pushToast(`Marked all read in ${streamTitle}`);
-    await api.markAllRead(activeStream);
-    await refreshSidebar();
-    if (
-      preferences.filterMode === 'unread' &&
-      activeStream.type !== 'starred' &&
-      activeStream.type !== 'read_later'
-    ) {
-      setArticles([]);
-      setSelectedIndex(-1);
-      setExpandedArticleId(null);
-      setOverlayOpen(false);
+    const { count, approximate } = getStreamUnreadEstimate(activeStream);
+    if (count === 0 && !approximate) {
+      pushToast('Already all caught up');
+      return;
     }
-  }, [activeStream, streamTitle, pushToast, refreshSidebar, preferences.filterMode]);
+    if (count > 20 || (approximate && count >= 20)) {
+      setPendingMarkAllConfirm({
+        stream: activeStream,
+        title: streamTitle,
+        count,
+        approximate,
+      });
+      return;
+    }
+    await executeMarkAllRead(activeStream, streamTitle);
+  }, [activeStream, streamTitle, getStreamUnreadEstimate, pushToast, executeMarkAllRead]);
 
   const syncingUnfetchedRef = useRef(false);
 
@@ -1059,9 +1253,26 @@ export const App: React.FC = () => {
     void ensureMobilized(art, true);
   }, [openArticleId, articles, autoMobilizeFeedIds, ensureMobilized]);
 
+  // Active reading target for click & dwell-time telemetry (writes to ANALYTICS_DB)
+  const activeReadingTarget: ActiveReadingTarget | null = useMemo(() => {
+    if (!user || showPricing || showAdmin || showMarketingHome || !openArticleId) return null;
+    const art = articles.find((a) => a.id === openArticleId);
+    if (!art) return null;
+    const surface: TelemetrySurface = overlayOpen
+      ? 'modal'
+      : activeStream.type === 'dashboard'
+        ? 'dashboard'
+        : effectiveViewMode;
+    return { articleId: art.id, feedId: art.feedId, surface };
+  }, [user, showPricing, showAdmin, openArticleId, articles, overlayOpen, activeStream.type, effectiveViewMode]);
+
+  const telemetry = useReadingTelemetry(Boolean(user), activeReadingTarget);
+  const telemetryRef = useRef(telemetry);
+  telemetryRef.current = telemetry;
+
   // Sync reader state -> browser URL (pushState on navigation, replaceState on initial normalization & search typing)
   useEffect(() => {
-    if (showPricing || showAdmin) return;
+    if (showPricing || showAdmin || showMarketingHome) return;
     if (!user || !sidebarLoaded || loadingArticles) return;
     if (pendingArticleIdRef.current !== null) return;
     if (isApplyingPopstateRef.current) {
@@ -1093,6 +1304,7 @@ export const App: React.FC = () => {
   }, [
     showPricing,
     showAdmin,
+    showMarketingHome,
     user,
     sidebarLoaded,
     loadingArticles,
@@ -1114,8 +1326,14 @@ export const App: React.FC = () => {
       document.title = 'Pricing · Wellspring Reader';
       return;
     }
+    if (showMarketingHome) {
+      document.title = 'Wellspring Reader — Calm, fast RSS for the open web';
+      return;
+    }
     if (!user) {
-      document.title = 'Wellspring Reader';
+      document.title = showAuthScreen
+        ? `${authInitialMode === 'register' ? 'Create account' : 'Sign in'} · Wellspring Reader`
+        : 'Wellspring Reader — Calm, fast RSS for the open web';
       return;
     }
     const openArticle = openArticleId ? articles.find((a) => a.id === openArticleId) : null;
@@ -1124,7 +1342,7 @@ export const App: React.FC = () => {
     } else {
       document.title = `${streamTitle} · Wellspring`;
     }
-  }, [showAdmin, showPricing, user, openArticleId, articles, streamTitle]);
+  }, [showAdmin, showPricing, showMarketingHome, showAuthScreen, authInitialMode, user, openArticleId, articles, streamTitle]);
 
   const hasBlockingModal = Boolean(
     quickAccessScope ||
@@ -1132,7 +1350,8 @@ export const App: React.FC = () => {
       showAddFeed ||
       showRules ||
       showPreferences ||
-      tagPopoverArticleId
+      tagPopoverArticleId ||
+      pendingMarkAllConfirm
   );
 
   const handleMarkScrollRead = useCallback(
@@ -1183,6 +1402,7 @@ export const App: React.FC = () => {
       Boolean(user) &&
       !showPricing &&
       !showAdmin &&
+      !showMarketingHome &&
       preferences.markReadOnScroll &&
       activeStream.type !== 'dashboard' &&
       activeStream.type !== 'starred' &&
@@ -1195,7 +1415,7 @@ export const App: React.FC = () => {
 
   // Full keyboard shortcut wiring
   useKeyboardShortcuts({
-    enabled: Boolean(user) && !showPricing && !showAdmin,
+    enabled: Boolean(user) && !showPricing && !showAdmin && !showMarketingHome,
     hasModalOpen: hasBlockingModal,
     hasArticleOverlayOpen: overlayOpen,
     onChordChange: setActiveChord,
@@ -1267,6 +1487,11 @@ export const App: React.FC = () => {
     },
     onOpenOriginal: (background) => {
       if (!selectedArticle) return;
+      telemetry.trackOutboundClick(
+        selectedArticle.id,
+        selectedArticle.feedId,
+        overlayOpen ? 'modal' : effectiveViewMode
+      );
       openUrlInNewTab(selectedArticle.url, background);
       if (!selectedArticle.isRead) void setArticleReadState(selectedArticle, true, true);
       pushToast(background ? 'Opened in background tab' : 'Opened original article');
@@ -1285,7 +1510,8 @@ export const App: React.FC = () => {
       void toggleMobilize(selectedArticle);
     },
     onEscape: () => {
-      if (quickAccessScope) setQuickAccessScope(null);
+      if (pendingMarkAllConfirm) setPendingMarkAllConfirm(null);
+      else if (quickAccessScope) setQuickAccessScope(null);
       else if (showShortcuts) setShowShortcuts(false);
       else if (showAddFeed) setShowAddFeed(false);
       else if (showRules) setShowRules(false);
@@ -1430,10 +1656,11 @@ export const App: React.FC = () => {
         <PricingPage
           user={user}
           onBackToReader={closeStandaloneToReader}
-          onGoToAuth={closePricingToAuth}
+          onGoToHome={() => openHomePage(Boolean(user))}
+          onGoToAuth={openAuthPage}
           onSelectPlan={(plan) => {
             if (!user) {
-              closePricingToAuth('register');
+              openAuthPage('register');
               return;
             }
             if (plan === user.plan) {
@@ -1453,6 +1680,20 @@ export const App: React.FC = () => {
     );
   }
 
+  if (showMarketingHome) {
+    return (
+      <>
+        <HomePage
+          user={user}
+          onGoToAuth={openAuthPage}
+          onOpenPricing={openPricingPage}
+          onOpenReader={closeStandaloneToReader}
+        />
+        <ToastStack toasts={toasts} activeChord={null} />
+      </>
+    );
+  }
+
   if (!authChecked) {
     return (
       <div
@@ -1465,12 +1706,32 @@ export const App: React.FC = () => {
   }
 
   if (!user) {
+    if (!showAuthScreen) {
+      return (
+        <HomePage
+          user={null}
+          onGoToAuth={openAuthPage}
+          onOpenPricing={openPricingPage}
+          onOpenReader={closeStandaloneToReader}
+        />
+      );
+    }
     return (
       <AuthScreen
         key={authInitialMode}
         initialMode={authInitialMode}
+        onOpenHome={() => openHomePage(false)}
         onOpenPricing={openPricingPage}
+        onModeChange={(nextMode) => {
+          setAuthInitialMode(nextMode);
+          const nextPath = nextMode === 'register' ? '/signup' : '/login';
+          if (window.location.pathname !== nextPath) {
+            window.history.replaceState(null, '', nextPath);
+          }
+        }}
         onAuthenticated={(u) => {
+          setShowAuthScreen(false);
+          setShowMarketingHome(false);
           setUser(u);
           setPreferences(u.preferences);
         }}
@@ -1518,8 +1779,12 @@ export const App: React.FC = () => {
     onToggleMobilize: (a: Article) => void toggleMobilize(a),
     onOpenTags: (a: Article) => setTagPopoverArticleId(a.id),
     onOpenOriginal: (a: Article) => {
+      telemetry.trackOutboundClick(a.id, a.feedId, effectiveViewMode);
       openUrlInNewTab(a.url, false);
       if (!a.isRead) void setArticleReadState(a, true, true);
+    },
+    onTrackOutboundClick: (a: Article) => {
+      telemetry.trackOutboundClick(a.id, a.feedId, effectiveViewMode);
     },
     onMarkAboveRead: (idx: number) => void handleMarkBatchDirection(idx, 'above'),
     onMarkBelowRead: (idx: number) => void handleMarkBatchDirection(idx, 'below'),
@@ -1704,6 +1969,9 @@ export const App: React.FC = () => {
       setUser(null);
       setSidebar(EMPTY_SIDEBAR);
       setArticles([]);
+      setAuthInitialMode('login');
+      setShowAuthScreen(true);
+      window.history.pushState(null, '', '/login');
     },
   };
 
@@ -1786,6 +2054,28 @@ export const App: React.FC = () => {
               articles={articles}
               onNavigate={(target) => navigateToStream(target)}
               onSelectArticle={(idx) => selectArticleAt(idx, true)}
+              onOpenPopularArticle={(popular: PopularArticle) => {
+                const existingIdx = articles.findIndex((a) => a.id === popular.articleId);
+                if (existingIdx >= 0) {
+                  selectArticleAt(existingIdx, true);
+                  return;
+                }
+                telemetry.trackArticleOpen(popular.articleId, popular.feedId, 'popular');
+                telemetry.trackOutboundClick(popular.articleId, popular.feedId, 'popular');
+                openUrlInNewTab(popular.url, false);
+              }}
+              onFollowFeed={async (feedUrl: string, feedId: string | null) => {
+                try {
+                  const res = await api.subscribeFeed({ url: feedUrl });
+                  setSidebar(res.sidebar);
+                  telemetry.trackSubscribe(res.feedId || feedId || feedUrl, 'suggestions');
+                  pushToast(`Subscribed to ${res.title} (${res.newArticlesCount} new articles)`);
+                  return true;
+                } catch (err) {
+                  pushToast(err instanceof Error ? err.message : 'Failed to subscribe');
+                  return false;
+                }
+              }}
               onToggleRead={(a) => void setArticleReadState(a, !a.isRead)}
               onToggleStar={(a) => void toggleStar(a)}
               onToggleReadLater={(a) => void toggleReadLater(a)}
@@ -1809,11 +2099,27 @@ export const App: React.FC = () => {
                   : 'No articles here yet'}
               </div>
               <p className="text-xs mt-1.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {sidebar.subscriptions.length === 0
-                  ? 'Add your first feed or load the starter pack to start reading.'
-                  : preferences.filterMode === 'unread' && activeStream.type !== 'starred'
-                  ? 'Press Shift+2 to show all articles, r to refresh, or Space to jump to the next unread feed.'
-                  : 'Press r to refresh feeds or a to subscribe to new sources.'}
+                {sidebar.subscriptions.length === 0 ? (
+                  'Add your first feed or load the starter pack to start reading.'
+                ) : preferences.filterMode === 'unread' && activeStream.type !== 'starred' ? (
+                  <>
+                    <span className="hidden md:inline">
+                      Press Shift+2 to show all articles, r to refresh, or Space to jump to the next unread feed.
+                    </span>
+                    <span className="md:hidden">
+                      Switch to All to see read articles, or tap refresh to check for new posts.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="hidden md:inline">
+                      Press r to refresh feeds or a to subscribe to new sources.
+                    </span>
+                    <span className="md:hidden">
+                      Tap refresh to check for new posts or add a new feed from the sidebar.
+                    </span>
+                  </>
+                )}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2">
                 {sidebar.subscriptions.length === 0 ? (
@@ -1827,17 +2133,34 @@ export const App: React.FC = () => {
                     {loadingStarter ? 'Loading starter pack…' : 'Load starter feeds'}
                   </button>
                 ) : (
-                  preferences.filterMode === 'unread' &&
-                  activeStream.type !== 'starred' && (
-                    <button
-                      type="button"
-                      onClick={() => updatePrefs({ filterMode: 'all' })}
-                      className="px-3.5 py-1.5 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-                      style={{ borderColor: 'var(--border-strong)' }}
-                    >
-                      Show read articles <kbd className="ml-1">Shift</kbd>+<kbd>2</kbd>
-                    </button>
-                  )
+                  <>
+                    {lastMarkAllUndo && lastMarkAllUndo.streamKey === streamKey(activeStream) && (
+                      <button
+                        type="button"
+                        disabled={undoingMarkAll}
+                        onClick={() => void handleUndoMarkAllRead(lastMarkAllUndo.undo)}
+                        className="px-3.5 py-1.5 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 hover:opacity-90"
+                        style={{ backgroundColor: 'var(--accent)' }}
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span>{undoingMarkAll ? 'Restoring…' : 'Undo mark all read'}</span>
+                      </button>
+                    )}
+                    {preferences.filterMode === 'unread' && activeStream.type !== 'starred' && (
+                      <button
+                        type="button"
+                        onClick={() => updatePrefs({ filterMode: 'all' })}
+                        className="px-3.5 py-1.5 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                        style={{ borderColor: 'var(--border-strong)' }}
+                      >
+                        Show read articles
+                        <span className="hidden md:inline">
+                          {' '}
+                          <kbd className="ml-1">Shift</kbd>+<kbd>2</kbd>
+                        </span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -1876,7 +2199,13 @@ export const App: React.FC = () => {
           onToggleMobilize={() => void toggleMobilize(selectedArticle)}
           onToggleAlwaysMobilizeFeed={() => void toggleFeedAlwaysMobilize(selectedArticle.feedId)}
           onOpenTags={() => setTagPopoverArticleId(selectedArticle.id)}
-          onOpenOriginal={() => openUrlInNewTab(selectedArticle.url, false)}
+          onOpenOriginal={() => {
+            telemetry.trackOutboundClick(selectedArticle.id, selectedArticle.feedId, 'modal');
+            openUrlInNewTab(selectedArticle.url, false);
+          }}
+          onOutboundClick={() =>
+            telemetry.trackOutboundClick(selectedArticle.id, selectedArticle.feedId, 'modal')
+          }
           onMarkAboveRead={() => void handleMarkBatchDirection(selectedIndex, 'above')}
           onMarkBelowRead={() => void handleMarkBatchDirection(selectedIndex, 'below')}
         />
@@ -1935,8 +2264,9 @@ export const App: React.FC = () => {
           plan={user.plan}
           currentFeedCount={sidebar.subscriptions.length}
           folders={sidebar.folders}
-          onSubscribed={(newSidebar, msg) => {
+          onSubscribed={(newSidebar, msg, feedId) => {
             setSidebar(newSidebar);
+            if (feedId) telemetry.trackSubscribe(feedId, 'suggestions');
             pushToast(msg);
             if (activeStream.type === 'dashboard') {
               setActiveStream({ type: 'all' });
@@ -1979,7 +2309,74 @@ export const App: React.FC = () => {
         />
       )}
 
-      <ToastStack toasts={toasts} activeChord={activeChord} />
+      {/* Mark All Read confirmation modal (>20 unread articles) */}
+      {pendingMarkAllConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          onClick={() => setPendingMarkAllConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border overflow-hidden modal-panel-enter"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-modal)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5">
+              <div className="flex items-start gap-3">
+                <div
+                  className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'rgba(217, 119, 6, 0.14)', color: 'var(--star)' }}
+                >
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold">
+                    Mark {pendingMarkAllConfirm.count.toLocaleString()}
+                    {pendingMarkAllConfirm.approximate ? '+' : ''} articles as read?
+                  </h2>
+                  <p className="mt-1.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    This will mark all unread articles in{' '}
+                    <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {pendingMarkAllConfirm.title}
+                    </span>{' '}
+                    as read. You can undo right afterward if you change your mind.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingMarkAllConfirm(null)}
+                  className="px-3.5 py-2 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                  style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => {
+                    const target = pendingMarkAllConfirm;
+                    setPendingMarkAllConfirm(null);
+                    void executeMarkAllRead(target.stream, target.title);
+                  }}
+                  className="px-3.5 py-2 rounded-md text-xs font-medium text-white cursor-pointer hover:opacity-90"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  Mark {pendingMarkAllConfirm.count.toLocaleString()}
+                  {pendingMarkAllConfirm.approximate ? '+' : ''} read
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ToastStack toasts={toasts} activeChord={activeChord} onDismiss={dismissToast} />
     </div>
   );
 };

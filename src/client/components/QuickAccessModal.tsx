@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Sliders,
   Plus,
+  X,
 } from 'lucide-react';
 import type { SidebarSnapshot, StreamTarget } from '../../shared/types';
 
@@ -215,7 +216,16 @@ export const QuickAccessModal: React.FC<QuickAccessModalProps> = ({
             className="flex-1 bg-transparent text-sm outline-none"
             style={{ color: 'var(--text-primary)' }}
           />
-          <kbd>Esc</kbd>
+          <kbd className="hidden md:inline-flex">Esc</kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            className="md:hidden touch-icon-btn p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+            aria-label="Close"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-1.5">

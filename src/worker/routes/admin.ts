@@ -6,9 +6,13 @@ import {
   getUtcDateKey,
   normalizePlanStatus,
   normalizePlanTier,
+  resolveEffectivePlan,
   type PlanTier,
 } from '../../shared/types';
 import type { AdminFeedSummary, AdminOverview, AdminUserRow } from '../../shared/admin';
+import type { AdminTelemetryOverview } from '../../shared/telemetry';
+import { buildAdminCostsReport } from '../../shared/costs';
+import { computeArticlePopularityScore, getUtcDayString } from '../telemetry';
 
 export const adminRoutes = new Hono<AppContext>();
 
@@ -403,4 +407,385 @@ adminRoutes.post('/maintenance/cron', async (c) => {
 adminRoutes.post('/maintenance/sessions', async (c) => {
   await runCronMaintenance(c.env.DB);
   return c.json({ ok: true });
+});
+
+adminRoutes.get('/telemetry', async (c) => {
+  const now = Date.now();
+  const cutoff24h = now - 24 * 3_600_000;
+  const cutoff7d = now - 7 * 86_400_000;
+  const cutoff30d = now - 30 * 86_400_000;
+  const day7 = getUtcDayString(cutoff7d);
+  const day30 = getUtcDayString(cutoff30d);
+
+  if (!c.env.ANALYTICS_DB) {
+    const empty: AdminTelemetryOverview = {
+      generatedAt: now,
+      totals: {
+        eventsTotal: 0,
+        events24h: 0,
+        events7d: 0,
+        activeReaders7d: 0,
+        totalReadSec7d: 0,
+        avgReadSecPerArticle7d: 0,
+        outboundClicks7d: 0,
+        opens7d: 0,
+      },
+      topArticles7d: [],
+      topFeeds30d: [],
+    };
+    return c.json(empty);
+  }
+
+  const [totalsRow, topArtRes, topFeedRes] = await Promise.all([
+    c.env.ANALYTICS_DB.prepare(
+      `SELECT
+         COUNT(*) AS events_total,
+         SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS events_24h,
+         SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS events_7d,
+         COUNT(DISTINCT CASE WHEN created_at >= ? THEN user_id ELSE NULL END) AS active_readers_7d,
+         SUM(CASE WHEN created_at >= ? AND event_type = 'article_read_time' THEN duration_ms ELSE 0 END) AS total_read_ms_7d,
+         SUM(CASE WHEN created_at >= ? AND event_type = 'outbound_click' THEN 1 ELSE 0 END) AS outbound_clicks_7d,
+         SUM(CASE WHEN created_at >= ? AND event_type = 'article_open' THEN 1 ELSE 0 END) AS opens_7d
+       FROM telemetry_events`
+    )
+      .bind(cutoff24h, cutoff7d, cutoff7d, cutoff7d, cutoff7d, cutoff7d)
+      .first<{
+        events_total: number;
+        events_24h: number;
+        events_7d: number;
+        active_readers_7d: number;
+        total_read_ms_7d: number;
+        outbound_clicks_7d: number;
+        opens_7d: number;
+      }>(),
+    c.env.ANALYTICS_DB.prepare(
+      `SELECT
+         article_id,
+         feed_id,
+         SUM(opens) AS opens,
+         SUM(outbound_clicks) AS outbound_clicks,
+         SUM(stars) AS stars,
+         SUM(read_laters) AS read_laters,
+         SUM(mobilizes) AS mobilizes,
+         SUM(total_read_ms) AS total_read_ms
+       FROM article_engagement_daily
+       WHERE day >= ? AND last_event_at >= ?
+       GROUP BY article_id, feed_id
+       ORDER BY (SUM(opens) + SUM(outbound_clicks) * 2 + SUM(total_read_ms) / 30000) DESC
+       LIMIT 15`
+    )
+      .bind(day7, cutoff7d)
+      .all<{
+        article_id: string;
+        feed_id: string;
+        opens: number;
+        outbound_clicks: number;
+        stars: number;
+        read_laters: number;
+        mobilizes: number;
+        total_read_ms: number;
+      }>(),
+    c.env.ANALYTICS_DB.prepare(
+      `SELECT
+         feed_id,
+         SUM(opens) AS opens,
+         SUM(outbound_clicks) AS outbound_clicks,
+         SUM(total_read_ms) AS total_read_ms
+       FROM feed_engagement_daily
+       WHERE day >= ? AND last_event_at >= ?
+       GROUP BY feed_id
+       ORDER BY (SUM(opens) + SUM(outbound_clicks) * 2 + SUM(total_read_ms) / 30000) DESC
+       LIMIT 15`
+    )
+      .bind(day30, cutoff30d)
+      .all<{
+        feed_id: string;
+        opens: number;
+        outbound_clicks: number;
+        total_read_ms: number;
+      }>(),
+  ]);
+
+  const artRows = topArtRes.results ?? [];
+  const feedRows = topFeedRes.results ?? [];
+
+  // Fetch distinct readers for top articles & feeds from ANALYTICS_DB
+  const artReadersMap = new Map<string, number>();
+  if (artRows.length > 0) {
+    const ids = artRows.map((r) => r.article_id);
+    const ph = ids.map(() => '?').join(',');
+    const res = await c.env.ANALYTICS_DB.prepare(
+      `SELECT article_id, COUNT(DISTINCT user_id) AS cnt
+       FROM article_user_engagement
+       WHERE article_id IN (${ph}) AND last_seen_at >= ?
+       GROUP BY article_id`
+    )
+      .bind(...ids, cutoff7d)
+      .all<{ article_id: string; cnt: number }>();
+    for (const r of res.results ?? []) artReadersMap.set(r.article_id, r.cnt);
+  }
+
+  const feedReadersMap = new Map<string, number>();
+  if (feedRows.length > 0) {
+    const ids = feedRows.map((r) => r.feed_id);
+    const ph = ids.map(() => '?').join(',');
+    const res = await c.env.ANALYTICS_DB.prepare(
+      `SELECT feed_id, COUNT(DISTINCT user_id) AS cnt
+       FROM article_user_engagement
+       WHERE feed_id IN (${ph}) AND last_seen_at >= ?
+       GROUP BY feed_id`
+    )
+      .bind(...ids, cutoff30d)
+      .all<{ feed_id: string; cnt: number }>();
+    for (const r of res.results ?? []) feedReadersMap.set(r.feed_id, r.cnt);
+  }
+
+  // Enrich article metadata from main DB
+  const artMetaMap = new Map<
+    string,
+    { title: string; url: string; feed_title: string; published_at: number }
+  >();
+  if (artRows.length > 0) {
+    const ids = artRows.map((r) => r.article_id);
+    const ph = ids.map(() => '?').join(',');
+    const res = await c.env.DB.prepare(
+      `SELECT a.id, a.title, a.url, a.published_at, f.title AS feed_title
+       FROM articles a JOIN feeds f ON f.id = a.feed_id
+       WHERE a.id IN (${ph})`
+    )
+      .bind(...ids)
+      .all<{ id: string; title: string; url: string; published_at: number; feed_title: string }>();
+    for (const r of res.results ?? []) {
+      artMetaMap.set(r.id, r);
+    }
+  }
+
+  // Enrich feed metadata from main DB
+  const feedMetaMap = new Map<
+    string,
+    { title: string; feed_url: string; subscriber_count: number }
+  >();
+  if (feedRows.length > 0) {
+    const ids = feedRows.map((r) => r.feed_id);
+    const ph = ids.map(() => '?').join(',');
+    const res = await c.env.DB.prepare(
+      `SELECT f.id, f.title, f.url AS feed_url, COUNT(s.id) AS subscriber_count
+       FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id
+       WHERE f.id IN (${ph})
+       GROUP BY f.id`
+    )
+      .bind(...ids)
+      .all<{ id: string; title: string; feed_url: string; subscriber_count: number }>();
+    for (const r of res.results ?? []) {
+      feedMetaMap.set(r.id, r);
+    }
+  }
+
+  const totalReadSec7d = Math.round(Number(totalsRow?.total_read_ms_7d || 0) / 1000);
+  const opens7d = Number(totalsRow?.opens_7d || 0);
+
+  const overview: AdminTelemetryOverview = {
+    generatedAt: now,
+    totals: {
+      eventsTotal: Number(totalsRow?.events_total || 0),
+      events24h: Number(totalsRow?.events_24h || 0),
+      events7d: Number(totalsRow?.events_7d || 0),
+      activeReaders7d: Number(totalsRow?.active_readers_7d || 0),
+      totalReadSec7d,
+      avgReadSecPerArticle7d: opens7d > 0 ? Math.round(totalReadSec7d / opens7d) : 0,
+      outboundClicks7d: Number(totalsRow?.outbound_clicks_7d || 0),
+      opens7d,
+    },
+    topArticles7d: artRows
+      .map((r) => {
+        const meta = artMetaMap.get(r.article_id);
+        if (!meta) return null;
+        const uniqueReaders = Math.max(1, artReadersMap.get(r.article_id) ?? 0);
+        const totalReadSec = Math.round((r.total_read_ms || 0) / 1000);
+        const avgReadSec = Math.round(totalReadSec / uniqueReaders);
+        const score = computeArticlePopularityScore({
+          uniqueReaders,
+          opens: r.opens,
+          outboundClicks: r.outbound_clicks,
+          stars: r.stars,
+          readLaters: r.read_laters,
+          mobilizes: r.mobilizes,
+          totalReadMs: r.total_read_ms,
+          publishedAt: meta.published_at,
+          now,
+        });
+        return {
+          articleId: r.article_id,
+          title: meta.title,
+          feedTitle: meta.feed_title,
+          url: meta.url,
+          uniqueReaders,
+          opens: r.opens,
+          outboundClicks: r.outbound_clicks,
+          avgReadSec,
+          totalReadSec,
+          score,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .sort((a, b) => b.score - a.score),
+    topFeeds30d: feedRows
+      .map((r) => {
+        const meta = feedMetaMap.get(r.feed_id);
+        if (!meta) return null;
+        const uniqueReaders = Math.max(1, feedReadersMap.get(r.feed_id) ?? 0);
+        const totalReadSec = Math.round((r.total_read_ms || 0) / 1000);
+        return {
+          feedId: r.feed_id,
+          title: meta.title,
+          feedUrl: meta.feed_url,
+          subscriberCount: Number(meta.subscriber_count || 0),
+          uniqueReaders,
+          opens: r.opens,
+          outboundClicks: r.outbound_clicks,
+          avgReadSec: r.opens > 0 ? Math.round(totalReadSec / r.opens) : 0,
+          totalReadSec,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null),
+  };
+
+  return c.json(overview);
+});
+
+adminRoutes.get('/costs', async (c) => {
+  const now = Date.now();
+  const cutoff30d = now - 30 * 86_400_000;
+
+  const [usersRes, mainStatsRow, subRowStats, analyticsStatsRow] = await Promise.all([
+    c.env.DB.prepare('SELECT plan, plan_status, plan_expires_at FROM users').all<{
+      plan: string | null;
+      plan_status: string | null;
+      plan_expires_at: number | null;
+    }>(),
+    c.env.DB.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM feeds) AS total_feeds,
+         COUNT(*) AS total_articles,
+         SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS articles_30d,
+         COALESCE(SUM(
+           LENGTH(COALESCE(title, '')) +
+           LENGTH(COALESCE(summary, '')) +
+           LENGTH(COALESCE(content_html, '')) +
+           LENGTH(COALESCE(full_content_html, ''))
+         ), 0) AS article_text_bytes
+       FROM articles`
+    )
+      .bind(cutoff30d)
+      .first<{
+        total_feeds: number;
+        total_articles: number;
+        articles_30d: number;
+        article_text_bytes: number;
+      }>(),
+    c.env.DB.prepare(
+      `SELECT
+         (SELECT COUNT(DISTINCT user_id) FROM sessions WHERE expires_at > ?) AS active_users_30d,
+         (SELECT COUNT(*) FROM user_articles WHERE COALESCE(read_at, starred_at, read_later_at, 0) >= ?) AS ua_updated_30d,
+         (SELECT COUNT(*) FROM subscriptions) AS total_subs,
+         (SELECT COUNT(*) FROM user_articles) AS total_ua`
+    )
+      .bind(cutoff30d, cutoff30d)
+      .first<{
+        active_users_30d: number;
+        ua_updated_30d: number;
+        total_subs: number;
+        total_ua: number;
+      }>(),
+    c.env.ANALYTICS_DB
+      ? c.env.ANALYTICS_DB.prepare(
+          `SELECT
+             (SELECT COUNT(*) FROM telemetry_events) AS events_total,
+             (SELECT COUNT(*) FROM telemetry_events WHERE created_at >= ?) AS events_30d,
+             (SELECT COUNT(*) FROM article_engagement_daily) AS aed_rows,
+             (SELECT COUNT(*) FROM article_user_engagement) AS aue_rows,
+             (SELECT COUNT(*) FROM feed_engagement_daily) AS fed_rows`
+        )
+          .bind(cutoff30d)
+          .first<{
+            events_total: number;
+            events_30d: number;
+            aed_rows: number;
+            aue_rows: number;
+            fed_rows: number;
+          }>()
+      : Promise.resolve(null),
+  ]);
+
+  let freeUsers = 0;
+  let plusUsers = 0;
+  let proUsers = 0;
+  for (const u of usersRes.results ?? []) {
+    const tier = resolveEffectivePlan(u.plan, u.plan_status, u.plan_expires_at, now);
+    if (tier === 'pro') proUsers++;
+    else if (tier === 'plus') plusUsers++;
+    else freeUsers++;
+  }
+  const totalUsers = freeUsers + plusUsers + proUsers;
+
+  const totalFeeds = Number(mainStatsRow?.total_feeds || 0);
+  const totalArticles = Number(mainStatsRow?.total_articles || 0);
+  const articlesLast30d = Number(mainStatsRow?.articles_30d || 0);
+  const articleTextBytes = Number(mainStatsRow?.article_text_bytes || 0);
+  const totalSubs = Number(subRowStats?.total_subs || 0);
+  const totalUa = Number(subRowStats?.total_ua || 0);
+  const activeUsers30d = Math.max(Number(subRowStats?.active_users_30d || 0), Math.min(totalUsers, 1));
+  const userArticlesUpdated30d = Number(subRowStats?.ua_updated_30d || 0);
+
+  // Calibrated against actual SQLite file size: ~1.22x raw article text (B-tree + FTS5) + metadata rows
+  const mainDbEstimatedBytes = Math.round(
+    articleTextBytes * 1.22 + totalArticles * 280 + totalFeeds * 600 + totalSubs * 220 + totalUa * 140
+  );
+  const avgArticleDiskBytes =
+    totalArticles > 0 ? Math.round(mainDbEstimatedBytes / totalArticles) : 10_500;
+
+  const telemetryEventsTotal = Number(analyticsStatsRow?.events_total || 0);
+  const telemetryEvents30d = Number(analyticsStatsRow?.events_30d || 0);
+  const analyticsDbEstimatedBytes = Math.round(
+    telemetryEventsTotal * 260 +
+      Number(analyticsStatsRow?.aed_rows || 0) * 180 +
+      Number(analyticsStatsRow?.aue_rows || 0) * 180 +
+      Number(analyticsStatsRow?.fed_rows || 0) * 160
+  );
+
+  // Estimate monthly Worker requests & D1 row reads/writes from observed 30d activity + cron schedule
+  const cronInvocations30d = 96 * 30; // */15 * * * *
+  const estFeedFetches30d = Math.min(totalFeeds * 48 * 30, cronInvocations30d * 25);
+  const estUserApiReqs30d = Math.max(activeUsers30d * 600, telemetryEvents30d * 3 + userArticlesUpdated30d * 2);
+  const estWorkerRequests30d = cronInvocations30d + estUserApiReqs30d;
+
+  // Each article insert + FTS5 triggers ≈ 6 row writes; each telemetry event + 3 rollups ≈ 4 row writes
+  const estD1Writes30d =
+    articlesLast30d * 6 + userArticlesUpdated30d + telemetryEvents30d * 4 + estFeedFetches30d;
+  const estD1Reads30d = estWorkerRequests30d * 500 + estFeedFetches30d * 20;
+
+  const report = buildAdminCostsReport(
+    {
+      totalUsers,
+      freeUsers,
+      plusUsers,
+      proUsers,
+      activeUsers30d,
+      totalFeeds,
+      totalArticles,
+      articlesLast30d,
+      mainDbEstimatedBytes,
+      avgArticleDiskBytes,
+      userArticlesUpdated30d,
+      telemetryEventsTotal,
+      telemetryEvents30d,
+      analyticsDbEstimatedBytes,
+      estWorkerRequests30d,
+      estD1Reads30d,
+      estD1Writes30d,
+    },
+    now
+  );
+
+  return c.json(report);
 });

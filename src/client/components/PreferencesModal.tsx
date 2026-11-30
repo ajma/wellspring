@@ -61,6 +61,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
   const [feverError, setFeverError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<'url' | 'email' | 'password' | null>(null);
   const limits = getPlanLimits(user.plan);
+  const isDesktop = typeof window === 'undefined' || window.matchMedia('(min-width: 768px)').matches;
 
   useEffect(() => {
     void api
@@ -224,7 +225,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                 {renderMeter('Folders', usage.folders, limits.maxFolders)}
                 {renderMeter('Tags', usage.tags, limits.maxTags)}
                 {renderMeter('Rules', usage.rules, limits.maxRules)}
-                {renderMeter('Mobilizations today', usage.mobilizationsToday, limits.maxMobilizationsPerDay)}
+                {renderMeter('Full-text loads today', usage.mobilizationsToday, limits.maxMobilizationsPerDay)}
               </div>
             )}
 
@@ -316,7 +317,9 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
             >
               {(Object.keys(VIEW_LABELS) as ViewMode[]).map((mode) => (
                 <option key={mode} value={mode}>
-                  {VIEW_LABELS[mode].label} ({VIEW_LABELS[mode].key})
+                  {isDesktop
+                    ? `${VIEW_LABELS[mode].label} (${VIEW_LABELS[mode].key})`
+                    : VIEW_LABELS[mode].label}
                 </option>
               ))}
             </select>
@@ -327,7 +330,11 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
             <div>
               <div className="font-medium">List view density</div>
               <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Row spacing in List view (<kbd>1</kbd>)
+                Row spacing in List view
+                <span className="hidden md:inline">
+                  {' '}
+                  (<kbd>1</kbd>)
+                </span>
               </div>
             </div>
             <div
@@ -356,7 +363,10 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
             <div>
               <div className="font-medium">Reading typeface</div>
               <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Resize anytime with <kbd>+</kbd>, <kbd>-</kbd>, <kbd>0</kbd> ({preferences.fontSize}px)
+                <span className="hidden md:inline">
+                  Resize anytime with <kbd>+</kbd>, <kbd>-</kbd>, <kbd>0</kbd> ({preferences.fontSize}px)
+                </span>
+                <span className="md:hidden">Article text font ({preferences.fontSize}px)</span>
               </div>
             </div>
             <div
@@ -385,7 +395,11 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
             <div>
               <div className="font-medium">Mark read when opened</div>
               <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Automatically mark articles read on open or <kbd>j</kbd>/<kbd>k</kbd>
+                Automatically mark articles read on open
+                <span className="hidden md:inline">
+                  {' '}
+                  or <kbd>j</kbd>/<kbd>k</kbd>
+                </span>
               </div>
             </div>
             <input

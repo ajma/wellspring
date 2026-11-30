@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { buildReaderUrl, isAdminPath, isPricingPath, parseReaderUrl } from '../src/client/utils/router';
+import {
+  buildReaderUrl,
+  getAuthPathMode,
+  isAdminPath,
+  isHomePath,
+  isPricingPath,
+  parseReaderUrl,
+} from '../src/client/utils/router';
 
 describe('Reader URL router', () => {
   it('builds and parses folder + article + view + filter + sort + search', () => {
@@ -104,5 +111,16 @@ describe('Reader URL router', () => {
     expect(isAdminPath('/admin')).toBe(true);
     expect(isAdminPath('/admin/')).toBe(true);
     expect(isAdminPath('/pricing')).toBe(false);
+
+    expect(isHomePath('/')).toBe(true);
+    expect(isHomePath('/home')).toBe(true);
+    expect(isHomePath('/home/')).toBe(true);
+    expect(isHomePath('/login')).toBe(false);
+
+    expect(getAuthPathMode('/login')).toBe('login');
+    expect(getAuthPathMode('/signin/')).toBe('login');
+    expect(getAuthPathMode('/signup')).toBe('register');
+    expect(getAuthPathMode('/register')).toBe('register');
+    expect(getAuthPathMode('/')).toBeNull();
   });
 });

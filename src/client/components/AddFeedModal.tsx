@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Rss, Upload, Sparkles, X, Check, Loader2, ArrowUpRight } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Rss, Upload, Sparkles, X, Check, Loader2, ArrowUpRight, Compass, Plus } from 'lucide-react';
 import {
   STARTER_FEEDS,
   getPlanLimits,
@@ -7,13 +7,15 @@ import {
   type PlanTier,
   type SidebarSnapshot,
 } from '../../shared/types';
+import type { FeedSuggestion } from '../../shared/telemetry';
 import { api, isPlanLimitError } from '../api';
+import { getDomain } from '../utils/format';
 
 interface AddFeedModalProps {
   plan: PlanTier;
   currentFeedCount: number;
   folders: Folder[];
-  onSubscribed: (sidebar: SidebarSnapshot, message: string) => void;
+  onSubscribed: (sidebar: SidebarSnapshot, message: string, feedId?: string) => void;
   onOpenPricing: () => void;
   onClose: () => void;
 }
@@ -28,7 +30,11 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
 }) => {
   const limits = getPlanLimits(plan);
   const atFeedLimit = currentFeedCount >= limits.maxFeeds;
-  const [tab, setTab] = useState<'url' | 'starter' | 'opml'>('url');
+  const [tab, setTab] = useState<'url' | 'suggested' | 'starter' | 'opml'>('url');
+  const [suggestions, setSuggestions] = useState<FeedSuggestion[]>([]);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [followingUrl, setFollowingUrl] = useState<string | null>(null);
+  const [followedUrls, setFollowedUrls] = useState<Set<string>>(() => new Set());
   const [url, setUrl] = useState('');
   const [folderId, setFolderId] = useState<string>('');
   const [newFolderName, setNewFolderName] = useState('');
@@ -40,6 +46,47 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorIsPlanLimit, setErrorIsPlanLimit] = useState(false);
+
+  useEffect(() => {
+    if (tab !== 'suggested') return;
+    let active = true;
+    setLoadingSuggestions(true);
+    void api
+      .getFeedSuggestions(12)
+      .then((res) => {
+        if (active) setSuggestions(res.suggestions);
+      })
+      .catch(() => {
+        if (active) setSuggestions([]);
+      })
+      .finally(() => {
+        if (active) setLoadingSuggestions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab]);
+
+  const handleFollowSuggestion = async (item: FeedSuggestion) => {
+    if (followingUrl || followedUrls.has(item.feedUrl)) return;
+    setFollowingUrl(item.feedUrl);
+    setError(null);
+    setErrorIsPlanLimit(false);
+    try {
+      const res = await api.subscribeFeed({ url: item.feedUrl });
+      setFollowedUrls((prev) => new Set(prev).add(item.feedUrl));
+      onSubscribed(
+        res.sidebar,
+        `Subscribed to ${res.title} (${res.newArticlesCount} new articles)`,
+        res.feedId
+      );
+    } catch (err) {
+      setErrorIsPlanLimit(isPlanLimitError(err));
+      setError(err instanceof Error ? err.message : 'Failed to subscribe.');
+    } finally {
+      setFollowingUrl(null);
+    }
+  };
 
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,7 +103,8 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
       });
       onSubscribed(
         res.sidebar,
-        `Subscribed to ${res.title} (${res.newArticlesCount} new articles)`
+        `Subscribed to ${res.title} (${res.newArticlesCount} new articles)`,
+        res.feedId
       );
       onClose();
     } catch (err) {
@@ -152,11 +200,12 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
 
         {/* Tabs */}
         <div
-          className="px-5 pt-3 border-b flex gap-4 text-xs font-medium"
+          className="px-5 pt-3 border-b flex gap-4 text-xs font-medium overflow-x-auto"
           style={{ borderColor: 'var(--border)' }}
         >
           {[
-            { id: 'url' as const, label: 'Feed or Site URL', Icon: Rss },
+            { id: 'url' as const, label: 'Feed URL', Icon: Rss },
+            { id: 'suggested' as const, label: 'Suggested', Icon: Compass },
             { id: 'starter' as const, label: 'Starter Pack', Icon: Sparkles },
             { id: 'opml' as const, label: 'Import OPML', Icon: Upload },
           ].map(({ id, label, Icon }) => (
@@ -167,7 +216,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 setTab(id);
                 setError(null);
               }}
-              className="pb-2.5 border-b-2 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="pb-2.5 border-b-2 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
               style={{
                 borderColor: tab === id ? 'var(--accent)' : 'transparent',
                 color: tab === id ? 'var(--accent)' : 'var(--text-muted)',
@@ -428,6 +477,109 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 >
                   {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                   {busy ? 'Subscribing…' : `Subscribe to ${selectedStarters.size} feeds`}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === 'suggested' && (
+            <div className="space-y-3">
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Sites recommended based on reader overlap, reading time, and popular open-web feeds.
+              </p>
+
+              {error && (
+                <div
+                  className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2"
+                  style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                >
+                  <span>{error}</span>
+                  {errorIsPlanLimit && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenPricing();
+                      }}
+                      className="font-semibold underline shrink-0 cursor-pointer"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      View plans
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {loadingSuggestions ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading suggestions…</span>
+                </div>
+              ) : suggestions.length === 0 ? (
+                <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  You’re already following all suggested feeds right now.
+                </div>
+              ) : (
+                <div className="max-h-72 overflow-y-auto space-y-2 pr-0.5">
+                  {suggestions.map((site) => {
+                    const isBusy = followingUrl === site.feedUrl;
+                    const isFollowed = followedUrls.has(site.feedUrl);
+                    const domain = getDomain(site.siteUrl || site.feedUrl);
+                    return (
+                      <div
+                        key={site.feedUrl}
+                        className="p-3 rounded-lg border flex items-center justify-between gap-3"
+                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border)' }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold truncate">{site.title}</div>
+                          <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                            {domain ? `${domain} · ` : ''}
+                            {site.reason}
+                          </div>
+                          {site.description && (
+                            <div
+                              className="text-[11px] mt-0.5 line-clamp-1"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {site.description}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBusy || isFollowed}
+                          onClick={() => void handleFollowSuggestion(site)}
+                          className="px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-70 hover:bg-[var(--bg-hover)]"
+                          style={{
+                            borderColor: isFollowed ? 'var(--accent)' : 'var(--border-strong)',
+                            backgroundColor: isFollowed ? 'var(--accent-subtle)' : 'var(--bg-surface)',
+                            color: isFollowed ? 'var(--accent)' : 'var(--text-primary)',
+                          }}
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : isFollowed ? (
+                            <Check className="w-3.5 h-3.5" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isFollowed ? 'Following' : 'Follow'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer"
+                  style={{ borderColor: 'var(--border-strong)' }}
+                >
+                  Done
                 </button>
               </div>
             </div>

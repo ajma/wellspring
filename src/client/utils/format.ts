@@ -37,13 +37,42 @@ export function getDomain(url: string | null | undefined): string {
   }
 }
 
+let purifyHooksInstalled = false;
+
+function ensurePurifyHooks(): void {
+  if (purifyHooksInstalled || typeof DOMPurify.addHook !== 'function') return;
+  purifyHooksInstalled = true;
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    const tag = node.nodeName.toUpperCase();
+    if (tag === 'IMG') {
+      if (node.hasAttribute('srcset')) {
+        node.setAttribute('sizes', '(max-width: 768px) 100vw, 720px');
+      }
+      if (!node.hasAttribute('loading')) {
+        node.setAttribute('loading', 'lazy');
+      }
+      node.setAttribute('decoding', 'async');
+      // Prevent oversized HTML width/height attributes from inflating layout boxes
+      const w = Number(node.getAttribute('width') || 0);
+      const h = Number(node.getAttribute('height') || 0);
+      if (w > 720 || h > 540) {
+        node.removeAttribute('width');
+        node.removeAttribute('height');
+      }
+    } else if (tag === 'SOURCE' && node.hasAttribute('srcset')) {
+      node.setAttribute('sizes', '(max-width: 768px) 100vw, 720px');
+    }
+  });
+}
+
 export function sanitizeForRender(html: string): string {
   if (!html) return '';
+  ensurePurifyHooks();
   return DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick'],
-    ADD_ATTR: ['target', 'rel'],
+    ADD_ATTR: ['target', 'rel', 'loading', 'decoding', 'sizes'],
   });
 }
 

@@ -13,6 +13,7 @@ import type { User } from '../../shared/types';
 interface PricingPageProps {
   user: User | null;
   onBackToReader: () => void;
+  onGoToHome?: () => void;
   onGoToAuth: (mode: 'login' | 'register') => void;
   onSelectPlan?: (plan: 'free' | 'plus' | 'pro') => void;
 }
@@ -123,7 +124,7 @@ const COMPARISON_SECTIONS: ComparisonSection[] = [
         pro: 'Unlimited',
       },
       {
-        feature: 'Full-text article mobilizer',
+        feature: 'Full-text reader',
         detail: 'Fetch clean full articles from partial RSS feeds',
         free: '10 / day',
         plus: 'Unlimited',
@@ -281,6 +282,7 @@ const renderCell = (value: CellValue, highlighted = false) => {
 export const PricingPage: React.FC<PricingPageProps> = ({
   user,
   onBackToReader,
+  onGoToHome,
   onGoToAuth,
   onSelectPlan,
 }) => {
@@ -312,7 +314,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
         <div className="max-w-5xl mx-auto px-5 sm:px-8 h-14 flex items-center justify-between gap-4">
           <button
             type="button"
-            onClick={() => (user ? onBackToReader() : onGoToAuth('login'))}
+            onClick={() => (user ? onBackToReader() : onGoToHome ? onGoToHome() : onGoToAuth('login'))}
             className="flex items-center gap-2.5 cursor-pointer"
           >
             <div
@@ -413,7 +415,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                   'Up to 5 folders & 5 tags',
                   'All 5 views, themes & keyboard shortcuts',
                   '30-day article history & search',
-                  '10 full-text mobilizations per day',
+                  '10 full-text loads per day',
                   'Ad-free forever + OPML export',
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2">
@@ -482,7 +484,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                   'Up to 1,000 feeds',
                   'Unlimited folders & tags',
                   'Full-text FTS5 search across 1-year archive',
-                  'Unlimited full-text article mobilizer',
+                  'Unlimited full-text reading',
                   'Up to 10 automation rules (with regex)',
                   'Faster 15-minute background refresh',
                 ].map((item) => (

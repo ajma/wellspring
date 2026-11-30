@@ -1127,7 +1127,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Footer actions */}
       <div className="border-t p-2 space-y-1 shrink-0" style={{ borderColor: 'var(--border)' }}>
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-1">
           <button
             type="button"
             onClick={onOpenRules}
@@ -1151,11 +1151,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onOpenShortcuts}
-            className="touch-action-btn px-2 py-2 md:py-1.5 rounded-md text-xs flex items-center justify-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="hidden md:flex touch-action-btn px-2 py-2 md:py-1.5 rounded-md text-xs items-center justify-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: 'var(--text-secondary)' }}
             title="Keyboard shortcuts (?)"
           >
-            <Keyboard className="w-[18px] h-[18px] md:w-4 md:h-4" />
+            <Keyboard className="w-4 h-4" />
             <span>Keys</span>
           </button>
         </div>

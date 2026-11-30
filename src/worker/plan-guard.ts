@@ -208,7 +208,7 @@ export async function checkDailyMobilizationLimit(
   if (usedToday >= limits.maxMobilizationsPerDay) {
     return {
       violation: {
-        message: `You've reached your ${limits.name} plan limit of ${limits.maxMobilizationsPerDay} full-text mobilizations today. Upgrade to Plus for unlimited mobilization.`,
+        message: `You've reached your ${limits.name} plan limit of ${limits.maxMobilizationsPerDay} full-text loads today. Upgrade to Plus for unlimited full-text reading.`,
         limitType: 'mobilizations_daily',
         requiredPlan: 'plus',
       },
