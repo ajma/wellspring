@@ -76,27 +76,29 @@ a {
 }
 
 /* Comfortable touch ergonomics on phones & tablets without bloating desktop mouse density */
-.touch-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-@media (pointer: coarse) {
+@layer components {
   .touch-icon-btn {
-    min-width: 40px;
-    min-height: 40px;
-    padding: 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
-  .touch-action-btn {
-    min-height: 40px;
-    padding-top: 0.5rem;
-    padding-bottom: 0.5rem;
-    padding-left: 0.75rem;
-    padding-right: 0.75rem;
-  }
-  .touch-row {
-    min-height: 44px;
+
+  @media (pointer: coarse) {
+    .touch-icon-btn {
+      min-width: 40px;
+      min-height: 40px;
+      padding: 0.5rem;
+    }
+    .touch-action-btn {
+      min-height: 40px;
+      padding-top: 0.5rem;
+      padding-bottom: 0.5rem;
+      padding-left: 0.75rem;
+      padding-right: 0.75rem;
+    }
+    .touch-row {
+      min-height: 44px;
+    }
   }
 }
 
