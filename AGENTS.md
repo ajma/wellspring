@@ -16,11 +16,16 @@ Instructions and architectural conventions for AI coding agents working in this 
   - Public routes: `/` (marketing home when signed out, reader when signed in), `/home` (marketing home anytime), `/login` & `/signup`, `/pricing`.
   - Authenticated routes: `/all`, `/dashboard`, `/starred`, `/read-later`, `/folder/:id`, `/feed/:id`, `/tag/:id`, `/search/:id`, optional `/article/:id` suffix, and `/admin`.
 - **Shared (`src/shared/`)**: Pure TypeScript types and logic shared between Worker and Client (`types.ts`, `plans.ts`, `shortcuts.ts`, `admin.ts`, `telemetry.ts`, `costs.ts`).
-- **Worker API (`src/worker/`)**: Hono app mounted at `/api/*` (`src/worker/index.ts`) with Cron Trigger (`*/15 * * * *`) for background feed polling and session cleanup.
+- **Worker API (`src/worker/`)**: Hono app mounted at `/api/*` (`src/worker/index.ts`) with Cron Trigger (`*/5 * * * *`) for adaptive background feed polling and session cleanup.
   - **Important route-mounting order in `src/worker/index.ts`:** `api.route('/auth', ...)` and `api.route('/fever', ...)` MUST stay mounted **before** `api.route('/', feedRoutes)` and `api.route('/', rulesAndTagsRoutes)`, because those root-mounted routers register `use('*', requireAuth)` which would otherwise intercept cookie-less routes like `/api/fever`.
 - **Two Cloudflare D1 Databases (`wrangler.jsonc`)**:
   1. `DB` (`wellspring-db`, `migrations/0001_initial.sql`): Core application data — users, sessions, folders, feeds, subscriptions, articles, `articles_fts` (FTS5 virtual table + sync triggers), `user_articles`, tags, rules, `saved_searches`, `user_daily_usage`.
   2. `ANALYTICS_DB` (`wellspring-analytics`, `migrations-analytics/0001_initial.sql`): Isolated engagement telemetry — `telemetry_events`, `article_engagement_daily`, `article_user_engagement`, `feed_engagement_daily`. Powers Popular Articles, Suggested Sites, and `/admin` Telemetry & Costs tabs.
+
+## Architecture Docs
+
+Read the relevant design doc before changing core subsystems (and update it if you intentionally change an invariant):
+- [docs/fetching-and-storage.md](docs/fetching-and-storage.md) — feed fetching, adaptive exponential backoff, manual refresh cooldowns, deduplication, and article storage/read-state invariants.
 
 ## Database & Schema Conventions
 
@@ -52,6 +57,12 @@ Instructions and architectural conventions for AI coding agents working in this 
   - **Iconography & shortcut visibility:** Global CSS enforces `svg.lucide { stroke-width: 2px; }` with `vector-effect: non-scaling-stroke`. Hide keyboard shortcut hints (`<kbd>`, `Keys` button, `Press ...`) below `md` (768px) and show touch-friendly copy instead.
   - **Article media:** Images in `.article-prose` are capped at `max-width: min(100%, 720px)` and `max-height: min(65vh, 540px)` with `width: auto; height: auto; object-fit: contain;` plus `sizes` clamping in `src/client/utils/format.ts`.
 - **Fever API (`src/worker/routes/fever.ts`)**: Uses SQLite integer `rowid`s for groups/feeds/items, MD5 key auth (`src/worker/md5.ts`), and matches `/api/fever`, `/api/fever/`, and `/api/fever/*` for broad client compatibility.
+
+## Testing & Rule Enforcement
+
+- **Enforce rules with automated tests:** Every behavioral rule, security guard, plan cap, or architectural invariant (e.g., feed refresh cooldowns, adaptive backoff, SSRF/payload-size/amplification limits, read-state watermarks, automation rules, and entitlements) **MUST** be backed by automated tests in `tests/*.test.ts` — do not rely on prose docs alone.
+- When adding a new rule, fixing a bug, or changing an invariant, add or update the corresponding test(s) in the same change and update the relevant doc in `docs/` if applicable.
+- Never weaken, skip, or delete an existing invariant test to make a change pass unless the user explicitly approved changing that rule.
 
 ## Verification Checklist
 
