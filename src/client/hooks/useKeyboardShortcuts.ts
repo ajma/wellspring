@@ -96,6 +96,14 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
         return;
       }
 
+      // Cmd+K / Ctrl+K toggles unified Search & Quick Actions anywhere (Slack-style)
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        clearChord();
+        h.onFocusSearch();
+        return;
+      }
+
       // Never hijack typing inside text inputs
       if (isEditableElement(e.target)) return;
 

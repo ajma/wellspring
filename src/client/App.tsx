@@ -112,9 +112,8 @@ export const App: React.FC = () => {
   const [mobilizedIds, setMobilizedIds] = useState<Set<string>>(() => new Set());
   const [mobilizingId, setMobilizingId] = useState<string | null>(null);
 
-  // Search & UI state (initialized from current URL)
-  const [searchInput, setSearchInput] = useState(initialRouteRef.current.q);
-  const [debouncedQuery, setDebouncedQuery] = useState(initialRouteRef.current.q);
+  // Committed full-text search query (only updated on explicit <Enter> submit or clear)
+  const [searchQuery, setSearchQuery] = useState(initialRouteRef.current.q);
   const [activeChord, setActiveChord] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -158,8 +157,7 @@ export const App: React.FC = () => {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Refs for scrolling & search
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  // Refs for scrolling
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const columnReadingPaneRef = useRef<HTMLDivElement | null>(null);
   const modalScrollRef = useRef<HTMLDivElement | null>(null);
@@ -215,12 +213,6 @@ export const App: React.FC = () => {
       .finally(() => setAuthChecked(true));
   }, []);
 
-  // Debounce search query
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedQuery(searchInput.trim()), 240);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
-
   // Load sidebar when authenticated
   const refreshSidebar = useCallback(async () => {
     const snap = await api.getSidebar();
@@ -242,10 +234,11 @@ export const App: React.FC = () => {
       .finally(() => setSidebarLoaded(true));
   }, [user, refreshSidebar]);
 
-  // Helper to navigate to a stream cleanly (clears URL view override so per-feed view applies)
+  // Helper to navigate to a stream cleanly (clears URL view override & active search so new stream loads unfiltered)
   const navigateToStream = useCallback((target: StreamTarget) => {
     setUrlViewOverride(null);
     pendingArticleIdRef.current = null;
+    setSearchQuery('');
     setActiveStream(target);
     setHighlightedSidebarKey(null);
     setMobileSidebarOpen(false);
@@ -388,7 +381,7 @@ export const App: React.FC = () => {
               ? 'all'
               : preferences.filterMode,
           sort: preferences.sortOrder,
-          q: debouncedQuery || undefined,
+          q: searchQuery || undefined,
           limit: 50,
           cursor: append ? cursor : undefined,
         });
@@ -428,7 +421,7 @@ export const App: React.FC = () => {
         setLoadingMore(false);
       }
     },
-    [user, activeStream, preferences.filterMode, preferences.sortOrder, debouncedQuery, hydrateArticleFromUrl, pushToast]
+    [user, activeStream, preferences.filterMode, preferences.sortOrder, searchQuery, hydrateArticleFromUrl, pushToast]
   );
 
   useEffect(() => {
@@ -440,8 +433,8 @@ export const App: React.FC = () => {
   activeStreamRef.current = activeStream;
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
-  const debouncedQueryRef = useRef(debouncedQuery);
-  debouncedQueryRef.current = debouncedQuery;
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
 
   const openPricingPage = useCallback(() => {
     setMobileSidebarOpen(false);
@@ -501,7 +494,7 @@ export const App: React.FC = () => {
       view: effectiveViewModeRef.current,
       filter: preferencesRef.current.filterMode,
       sort: preferencesRef.current.sortOrder,
-      q: debouncedQueryRef.current,
+      q: searchQueryRef.current,
     });
     if (
       isPricingPath(window.location.pathname) ||
@@ -572,14 +565,13 @@ export const App: React.FC = () => {
         sameStream &&
         nextFilter === preferencesRef.current.filterMode &&
         nextSort === preferencesRef.current.sortOrder &&
-        parsed.q === debouncedQueryRef.current;
+        parsed.q === searchQueryRef.current;
 
       if (nextFilter !== preferencesRef.current.filterMode || nextSort !== preferencesRef.current.sortOrder) {
         setPreferences((prev) => ({ ...prev, filterMode: nextFilter, sortOrder: nextSort }));
       }
-      if (parsed.q !== debouncedQueryRef.current) {
-        setSearchInput(parsed.q);
-        setDebouncedQuery(parsed.q);
+      if (parsed.q !== searchQueryRef.current) {
+        setSearchQuery(parsed.q);
         prevSyncedSearchRef.current = parsed.q;
       }
 
@@ -1286,15 +1278,14 @@ export const App: React.FC = () => {
       view: effectiveViewMode,
       filter: preferences.filterMode,
       sort: preferences.sortOrder,
-      q: debouncedQuery,
+      q: searchQuery,
     });
     const currentUrl = window.location.pathname + window.location.search;
 
     if (nextUrl !== currentUrl) {
-      const searchOnlyChanged = prevSyncedSearchRef.current !== debouncedQuery;
-      prevSyncedSearchRef.current = debouncedQuery;
+      prevSyncedSearchRef.current = searchQuery;
 
-      if (!hasNormalizedUrlRef.current || searchOnlyChanged) {
+      if (!hasNormalizedUrlRef.current) {
         window.history.replaceState(null, '', nextUrl);
       } else {
         window.history.pushState(null, '', nextUrl);
@@ -1313,7 +1304,7 @@ export const App: React.FC = () => {
     effectiveViewMode,
     preferences.filterMode,
     preferences.sortOrder,
-    debouncedQuery,
+    searchQuery,
   ]);
 
   // Keep document <title> in sync with active article & stream
@@ -1624,10 +1615,7 @@ export const App: React.FC = () => {
       pushToast('Dashboard');
     },
     onFocusSearch: () => {
-      if (activeStream.type === 'dashboard') {
-        navigateToStream({ type: 'all' });
-      }
-      window.setTimeout(() => searchInputRef.current?.focus(), 20);
+      setQuickAccessScope((prev) => (prev ? null : 'all'));
     },
     onRefresh: () => {
       void handleRefresh();
@@ -1924,8 +1912,7 @@ export const App: React.FC = () => {
         const res = await api.createSavedSearch(name, query);
         setSidebar(res.sidebar);
         if (res.savedSearch) {
-          setSearchInput('');
-          setDebouncedQuery('');
+          setSearchQuery('');
           navigateToStream({ type: 'saved_search', id: res.savedSearch.id });
           pushToast(`Saved smart stream "${res.savedSearch.name}"`);
         }
@@ -1944,10 +1931,6 @@ export const App: React.FC = () => {
     onOpenAddFeed: () => {
       setMobileSidebarOpen(false);
       setShowAddFeed(true);
-    },
-    onOpenQuickAccess: () => {
-      setMobileSidebarOpen(false);
-      setQuickAccessScope('all');
     },
     onOpenRules: () => {
       setMobileSidebarOpen(false);
@@ -2006,8 +1989,16 @@ export const App: React.FC = () => {
           viewMode={effectiveViewMode}
           filterMode={preferences.filterMode}
           sortOrder={preferences.sortOrder}
-          searchQuery={searchInput}
-          searchInputRef={searchInputRef}
+          activeSearchQuery={searchQuery}
+          searchScopeLabel={
+            activeStream.type === 'feed' ||
+            activeStream.type === 'folder' ||
+            activeStream.type === 'tag' ||
+            activeStream.type === 'starred' ||
+            activeStream.type === 'read_later'
+              ? streamTitle
+              : null
+          }
           refreshing={refreshing}
           isDashboard={activeStream.type === 'dashboard'}
           onToggleSidebar={() => {
@@ -2021,7 +2012,8 @@ export const App: React.FC = () => {
             updatePrefs({ sortOrder: next });
             pushToast(next === 'newest' ? 'Sort: Newest first' : 'Sort: Oldest first');
           }}
-          onSearchChange={setSearchInput}
+          onOpenSearch={() => setQuickAccessScope('all')}
+          onClearSearch={() => setSearchQuery('')}
           onSaveSearch={(query) => {
             const name = window.prompt('Name this Smart Stream:', query);
             if (name && name.trim()) {
@@ -2092,14 +2084,20 @@ export const App: React.FC = () => {
             <div className="py-20 px-6 text-center max-w-md mx-auto">
               <Inbox className="w-10 h-10 mx-auto mb-3 opacity-30" />
               <div className="text-base font-medium">
-                {debouncedQuery
-                  ? `No articles matching "${debouncedQuery}"`
+                {searchQuery
+                  ? `No articles matching "${searchQuery}"`
                   : preferences.filterMode === 'unread' && activeStream.type !== 'starred'
                   ? 'All caught up'
                   : 'No articles here yet'}
               </div>
               <p className="text-xs mt-1.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {sidebar.subscriptions.length === 0 ? (
+                {searchQuery ? (
+                  activeStream.type !== 'all' ? (
+                    `No matching articles found in ${streamTitle}. Try searching across all articles or switching to All.`
+                  ) : (
+                    'Try a different keyword or switch from Unread to All to search read articles.'
+                  )
+                ) : sidebar.subscriptions.length === 0 ? (
                   'Add your first feed or load the starter pack to start reading.'
                 ) : preferences.filterMode === 'unread' && activeStream.type !== 'starred' ? (
                   <>
@@ -2134,6 +2132,32 @@ export const App: React.FC = () => {
                   </button>
                 ) : (
                   <>
+                    {searchQuery && (
+                      <>
+                        {activeStream.type !== 'all' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUrlViewOverride(null);
+                              pendingArticleIdRef.current = null;
+                              setActiveStream({ type: 'all' });
+                            }}
+                            className="px-3.5 py-1.5 rounded-md text-xs font-medium text-white cursor-pointer hover:opacity-90"
+                            style={{ backgroundColor: 'var(--accent)' }}
+                          >
+                            Search all articles
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="px-3.5 py-1.5 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                          style={{ borderColor: 'var(--border-strong)' }}
+                        >
+                          Clear search
+                        </button>
+                      </>
+                    )}
                     {lastMarkAllUndo && lastMarkAllUndo.streamKey === streamKey(activeStream) && (
                       <button
                         type="button"
@@ -2241,16 +2265,42 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Quick Access Palette */}
+      {/* Unified Slack-style Search & Quick Actions Palette (Cmd+K) */}
       {quickAccessScope && (
         <QuickAccessModal
           scope={quickAccessScope}
+          initialQuery={searchQuery}
+          activeSearchQuery={searchQuery}
+          activeStream={activeStream}
+          streamTitle={streamTitle}
           sidebar={sidebar}
+          onSearchInCurrentStream={(q) => {
+            if (activeStream.type === 'dashboard' || activeStream.type === 'saved_search') {
+              setActiveStream({ type: 'all' });
+            }
+            setSearchQuery(q);
+          }}
+          onSearchAllArticles={(q) => {
+            setUrlViewOverride(null);
+            pendingArticleIdRef.current = null;
+            setActiveStream({ type: 'all' });
+            setSearchQuery(q);
+          }}
+          onClearSearch={() => setSearchQuery('')}
+          onSaveSearch={(query) => {
+            const name = window.prompt('Name this Smart Stream:', query);
+            if (name && name.trim()) {
+              void sidebarProps.onCreateSavedSearch(name.trim(), query);
+            }
+          }}
           onNavigate={(target) => {
             navigateToStream(target);
           }}
+          onRefresh={() => void handleRefresh()}
+          onMarkAllRead={() => void handleMarkAllRead()}
           onOpenAddFeed={() => setShowAddFeed(true)}
           onOpenRules={() => setShowRules(true)}
+          onOpenPreferences={() => setShowPreferences(true)}
           onClose={() => setQuickAccessScope(null)}
         />
       )}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   PanelLeft,
   Menu,
@@ -24,15 +24,16 @@ interface TopBarProps {
   viewMode: ViewMode;
   filterMode: FilterMode;
   sortOrder: SortOrder;
-  searchQuery: string;
-  searchInputRef: React.RefObject<HTMLInputElement | null>;
+  activeSearchQuery: string;
+  searchScopeLabel: string | null; // e.g. feed/folder name when scoped, null on All/Dashboard
   refreshing: boolean;
   isDashboard: boolean;
   onToggleSidebar: () => void;
   onChangeView: (view: ViewMode) => void;
   onChangeFilter: (filter: FilterMode) => void;
   onToggleSort: () => void;
-  onSearchChange: (value: string) => void;
+  onOpenSearch: () => void;
+  onClearSearch: () => void;
   onSaveSearch?: (query: string) => void;
   feedAlwaysMobilize?: boolean | null;
   onToggleFeedAlwaysMobilize?: () => void;
@@ -60,22 +61,99 @@ export const TopBar: React.FC<TopBarProps> = ({
   viewMode,
   filterMode,
   sortOrder,
-  searchQuery,
-  searchInputRef,
+  activeSearchQuery,
+  searchScopeLabel,
   refreshing,
   isDashboard,
   onToggleSidebar,
   onChangeView,
   onChangeFilter,
   onToggleSort,
-  onSearchChange,
+  onOpenSearch,
+  onClearSearch,
   onSaveSearch,
   feedAlwaysMobilize = null,
   onToggleFeedAlwaysMobilize,
   onRefresh,
   onMarkAllRead,
 }) => {
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const shortcutLabel = isMac ? '⌘K' : 'Ctrl K';
+  const placeholder = searchScopeLabel ? `Search ${searchScopeLabel} or jump…` : 'Search Wellspring or jump…';
+  const hasActiveSearch = activeSearchQuery.trim().length > 0;
+
+  const renderSearchBar = (mobile: boolean) => (
+    <div
+      className={`flex items-center gap-1 rounded-lg border transition-colors ${
+        mobile ? 'w-full min-h-10 px-2.5 py-1.5' : 'w-full h-8 px-2.5'
+      }`}
+      style={{
+        backgroundColor: 'var(--bg-chrome)',
+        borderColor: hasActiveSearch ? 'var(--accent)' : 'var(--border-strong)',
+      }}
+    >
+      <button
+        type="button"
+        onClick={onOpenSearch}
+        className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+        title={`Search & quick actions (${shortcutLabel})`}
+      >
+        <Search
+          className={mobile ? 'w-[18px] h-[18px] shrink-0' : 'w-4 h-4 shrink-0'}
+          style={{ color: hasActiveSearch ? 'var(--accent)' : 'var(--text-muted)' }}
+        />
+        {hasActiveSearch ? (
+          <span className="truncate text-xs sm:text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+            {activeSearchQuery}
+            {searchScopeLabel && (
+              <span className="font-normal ml-1.5" style={{ color: 'var(--text-muted)' }}>
+                in {searchScopeLabel}
+              </span>
+            )}
+          </span>
+        ) : (
+          <span
+            className={`truncate ${mobile ? 'text-sm' : 'text-xs'}`}
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {placeholder}
+          </span>
+        )}
+      </button>
+
+      {hasActiveSearch ? (
+        <div className="flex items-center gap-0.5 shrink-0">
+          {onSaveSearch && (
+            <button
+              type="button"
+              onClick={() => onSaveSearch(activeSearchQuery.trim())}
+              title="Save as Smart Stream (Pro)"
+              className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer inline-flex items-center gap-1 text-[11px] font-medium"
+              style={{ color: 'var(--accent)' }}
+            >
+              <BookmarkPlus className={mobile ? 'w-[18px] h-[18px]' : 'w-3.5 h-3.5'} />
+              <span className="hidden lg:inline">Save</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClearSearch}
+            title="Clear search"
+            aria-label="Clear search"
+            className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <X className={mobile ? 'w-[18px] h-[18px]' : 'w-3.5 h-3.5'} />
+          </button>
+        </div>
+      ) : (
+        !mobile && (
+          <kbd className="hidden md:inline-flex shrink-0 text-[10px] opacity-80">{shortcutLabel}</kbd>
+        )
+      )}
+    </div>
+  );
 
   return (
     <header
@@ -83,7 +161,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border)' }}
     >
       {/* Primary top bar */}
-      <div className="min-h-12 py-1 md:py-0 px-2 sm:px-4 flex items-center justify-between gap-2">
+      <div className="min-h-12 py-1 md:py-0 px-2 sm:px-4 flex items-center justify-between gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(280px,440px)_minmax(0,1fr)]">
         {/* Left: sidebar toggle + stream title */}
         <div className="flex items-center gap-1 sm:gap-2 min-w-0">
           <button
@@ -110,73 +188,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
+        {/* Center: Perpetual unified Search & Quick Actions bar (Desktop md+) */}
+        <div className="hidden md:flex items-center justify-center flex-1 max-w-md xl:max-w-none mx-auto w-full min-w-[200px]">
+          {renderSearchBar(false)}
+        </div>
+
         {/* Right controls */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          {/* Desktop Search */}
-          {!isDashboard && (
-            <div className="relative hidden md:block">
-              <Search
-                className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    if (searchQuery) onSearchChange('');
-                    (e.target as HTMLInputElement).blur();
-                  }
-                }}
-                placeholder="Search (/)…"
-                className="w-40 lg:w-52 pl-8 pr-7 py-1 text-xs rounded-md border outline-none focus:border-[var(--accent)]"
-                style={{
-                  backgroundColor: 'var(--bg-chrome)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => onSearchChange('')}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          )}
-
-          {!isDashboard && searchQuery.trim() && onSaveSearch && (
-            <button
-              type="button"
-              onClick={() => onSaveSearch(searchQuery.trim())}
-              title="Pin as Smart Stream (Pro)"
-              className="hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--accent)' }}
-            >
-              <BookmarkPlus className="w-4 h-4" />
-              <span className="hidden xl:inline">Save</span>
-            </button>
-          )}
-
-          {/* Mobile Search toggle */}
-          {!isDashboard && (
-            <button
-              type="button"
-              onClick={() => setMobileSearchOpen((v) => !v)}
-              title="Search articles"
-              className="md:hidden touch-icon-btn p-2.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
-              style={{ color: mobileSearchOpen || searchQuery ? 'var(--accent)' : 'var(--text-secondary)' }}
-            >
-              <Search className="w-5 h-5" />
-            </button>
-          )}
-
+        <div className="flex items-center justify-end gap-1 sm:gap-2 shrink-0">
           {/* Desktop Unread / All filter */}
           {!isDashboard && (
             <div
@@ -258,7 +276,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           )}
 
-          {/* Per-feed Always Mobilize toggle */}
+          {/* Per-feed Auto full text toggle */}
           {feedAlwaysMobilize !== null && onToggleFeedAlwaysMobilize && (
             <button
               type="button"
@@ -276,7 +294,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               }}
             >
               <FileText className="w-5 h-5 md:w-4 md:h-4" />
-              <span className="hidden xl:inline">Auto full text</span>
+              <span className="hidden 2xl:inline">Auto full text</span>
             </button>
           )}
 
@@ -302,71 +320,16 @@ export const TopBar: React.FC<TopBarProps> = ({
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             >
               <CheckCheck className="w-5 h-5 md:w-4 md:h-4" style={{ color: 'var(--accent)' }} />
-              <span className="hidden lg:inline">Mark all read</span>
+              <span className="hidden 2xl:inline">Mark all read</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Expandable Mobile Search Bar */}
-      {!isDashboard && (mobileSearchOpen || searchQuery) && (
-        <div
-          className="md:hidden px-3 py-2 border-t flex items-center gap-2"
-          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-chrome)' }}
-        >
-          <div className="relative flex-1">
-            <Search
-              className="w-[18px] h-[18px] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              autoFocus={mobileSearchOpen}
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search articles…"
-              className="w-full pl-9 pr-9 py-2 text-sm rounded-md border outline-none focus:border-[var(--accent)]"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-strong)',
-                color: 'var(--text-primary)',
-              }}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <X className="w-[18px] h-[18px]" />
-              </button>
-            )}
-          </div>
-          {searchQuery.trim() && onSaveSearch && (
-            <button
-              type="button"
-              onClick={() => onSaveSearch(searchQuery.trim())}
-              title="Pin as Smart Stream (Pro)"
-              className="touch-icon-btn p-2 rounded-md border cursor-pointer"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--accent)', backgroundColor: 'var(--bg-canvas)' }}
-            >
-              <BookmarkPlus className="w-[18px] h-[18px]" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              onSearchChange('');
-              setMobileSearchOpen(false);
-            }}
-            className="text-xs font-medium px-2 py-1"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Done
-          </button>
-        </div>
-      )}
+      {/* Perpetual Mobile Search Bar (< md) */}
+      <div className="md:hidden px-2.5 pb-2">
+        {renderSearchBar(true)}
+      </div>
 
       {/* Mobile Secondary Controls Strip (Filter, Sort, Views) */}
       {!isDashboard && (

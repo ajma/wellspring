@@ -157,7 +157,6 @@ interface SidebarProps {
   onCreateSavedSearch: (name: string, query: string) => Promise<void>;
   onDeleteSavedSearch: (id: string) => Promise<void>;
   onOpenAddFeed: () => void;
-  onOpenQuickAccess: () => void;
   onOpenRules: () => void;
   onOpenPreferences: () => void;
   onOpenShortcuts: () => void;
@@ -186,7 +185,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCreateSavedSearch,
   onDeleteSavedSearch,
   onOpenAddFeed,
-  onOpenQuickAccess,
   onOpenRules,
   onOpenPreferences,
   onOpenShortcuts,
@@ -593,15 +591,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
 
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onOpenQuickAccess}
-            title="Quick Access (.)"
-            className="touch-icon-btn p-2 md:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <Search className="w-[18px] h-[18px] md:w-4 md:h-4" />
-          </button>
           <button
             type="button"
             onClick={onOpenAddFeed}
