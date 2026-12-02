@@ -57,7 +57,7 @@ a {
 
 /* Uniform optical line thickness across all Lucide icons regardless of size */
 :where(svg.lucide) {
-  stroke-width: 2px;
+  stroke-width: 1.6px;
   stroke-linecap: round;
   stroke-linejoin: round;
   flex-shrink: 0;

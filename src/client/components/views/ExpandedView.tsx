@@ -9,15 +9,16 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
   selectedIndex,
   fontSize,
   fontFamily,
-  mobilizedIds,
-  mobilizingId,
-  autoMobilizeFeedIds,
-  onToggleFeedAlwaysMobilize,
+  extractedIds,
+  extractingId,
+  autoExtractFeedIds,
+  onToggleFeedAlwaysExtract,
+  onSelectFeed,
   onSelectIndex,
   onToggleRead,
   onToggleStar,
   onToggleReadLater,
-  onToggleMobilize,
+  onToggleExtract,
   onOpenTags,
   onOpenOriginal,
   onTrackOutboundClick,
@@ -42,8 +43,8 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
     <div className="w-full px-4 sm:px-6 pt-4 pb-[40vh] space-y-4">
       {articles.map((article, idx) => {
         const isSelected = idx === selectedIndex;
-        const showMobilized = mobilizedIds.has(article.id);
-        const mobilizing = mobilizingId === article.id;
+        const showExtracted = extractedIds.has(article.id);
+        const extracting = extractingId === article.id;
 
         return (
           <article
@@ -67,11 +68,12 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
                 article={article}
                 fontSize={fontSize}
                 fontFamily={fontFamily}
-                showMobilized={showMobilized}
-                mobilizing={mobilizing}
-                alwaysMobilizeFeed={autoMobilizeFeedIds.has(article.feedId)}
-                onToggleMobilized={() => onToggleMobilize(article)}
-                onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(article.feedId)}
+                showExtracted={showExtracted}
+                extracting={extracting}
+                alwaysExtractFeed={autoExtractFeedIds.has(article.feedId)}
+                onToggleExtracted={() => onToggleExtract(article)}
+                onToggleAlwaysExtractFeed={() => onToggleFeedAlwaysExtract(article.feedId)}
+                onSelectFeed={onSelectFeed}
                 onOutboundClick={() => onTrackOutboundClick?.(article)}
               />
             </div>
@@ -86,12 +88,12 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
             >
               <ArticleActionsBar
                 article={article}
-                showMobilized={showMobilized}
-                mobilizing={mobilizing}
+                showExtracted={showExtracted}
+                extracting={extracting}
                 onToggleRead={() => onToggleRead(article)}
                 onToggleStar={() => onToggleStar(article)}
                 onToggleReadLater={() => onToggleReadLater(article)}
-                onToggleMobilize={() => onToggleMobilize(article)}
+                onToggleExtract={() => onToggleExtract(article)}
                 onOpenTags={() => onOpenTags(article)}
                 onOpenOriginal={() => onOpenOriginal(article)}
                 onMarkAboveRead={() => onMarkAboveRead(idx)}

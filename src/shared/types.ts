@@ -19,6 +19,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 export type FontFamily = 'sans' | 'serif';
 export type SortOrder = 'newest' | 'oldest';
 export type FilterMode = 'unread' | 'all';
+export type SidebarSortMode = 'alpha' | 'unread';
 
 export interface UserPreferences {
   defaultView: ViewMode;
@@ -31,6 +32,7 @@ export interface UserPreferences {
   sortOrder: SortOrder;
   filterMode: FilterMode;
   sidebarFilterMode: FilterMode;
+  sidebarSortMode: SidebarSortMode;
   sidebarCollapsed: boolean;
   columnListWidth: number;
 }
@@ -46,6 +48,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   sortOrder: 'newest',
   filterMode: 'unread',
   sidebarFilterMode: 'all',
+  sidebarSortMode: 'alpha',
   sidebarCollapsed: false,
   columnListWidth: 400,
 };
@@ -83,7 +86,7 @@ export interface Subscription {
   iconUrl: string | null;
   viewMode: ViewMode | null;
   sortOrder: number;
-  alwaysMobilize: boolean;
+  alwaysExtract: boolean;
   lastFetchedAt: number | null;
   lastError: string | null;
   unreadCount: number;

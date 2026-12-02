@@ -109,8 +109,8 @@ export const App: React.FC = () => {
   const [selectedIndex, setSelectedIndex] = useState<number>(-1);
   const [expandedArticleId, setExpandedArticleId] = useState<string | null>(null);
   const [overlayOpen, setOverlayOpen] = useState(false);
-  const [mobilizedIds, setMobilizedIds] = useState<Set<string>>(() => new Set());
-  const [mobilizingId, setMobilizingId] = useState<string | null>(null);
+  const [extractedIds, setExtractedIds] = useState<Set<string>>(() => new Set());
+  const [extractingId, setExtractingId] = useState<string | null>(null);
 
   // Committed full-text search query (only updated on explicit <Enter> submit or clear)
   const [searchQuery, setSearchQuery] = useState(initialRouteRef.current.q);
@@ -768,10 +768,10 @@ export const App: React.FC = () => {
     [pushToast]
   );
 
-  const autoMobilizedAttemptedRef = useRef<Set<string>>(new Set());
+  const autoExtractAttemptedRef = useRef<Set<string>>(new Set());
 
-  const autoMobilizeFeedIds = useMemo(
-    () => new Set(sidebar.subscriptions.filter((s) => s.alwaysMobilize).map((s) => s.feedId)),
+  const autoExtractFeedIds = useMemo(
+    () => new Set(sidebar.subscriptions.filter((s) => s.alwaysExtract).map((s) => s.feedId)),
     [sidebar.subscriptions]
   );
 
@@ -783,70 +783,70 @@ export const App: React.FC = () => {
     [activeStream, sidebar.subscriptions]
   );
 
-  const ensureMobilized = useCallback(
+  const ensureExtracted = useCallback(
     async (article: Article, silent = true) => {
-      if (mobilizedIds.has(article.id)) return;
+      if (extractedIds.has(article.id)) return;
       if (article.fullContentHtml) {
-        setMobilizedIds((prev) => new Set(prev).add(article.id));
+        setExtractedIds((prev) => new Set(prev).add(article.id));
         return;
       }
-      if (autoMobilizedAttemptedRef.current.has(article.id)) return;
-      autoMobilizedAttemptedRef.current.add(article.id);
-      setMobilizingId(article.id);
+      if (autoExtractAttemptedRef.current.has(article.id)) return;
+      autoExtractAttemptedRef.current.add(article.id);
+      setExtractingId(article.id);
       try {
-        const res = await api.mobilizeArticle(article.id);
+        const res = await api.extractArticle(article.id);
         setArticles((prev) =>
           prev.map((a) => (a.id === article.id ? { ...a, fullContentHtml: res.fullContentHtml } : a))
         );
-        setMobilizedIds((prev) => new Set(prev).add(article.id));
+        setExtractedIds((prev) => new Set(prev).add(article.id));
       } catch (err) {
         if (!silent) {
           pushToast(err instanceof Error ? err.message : 'Could not extract full article');
         }
       } finally {
-        setMobilizingId((curr) => (curr === article.id ? null : curr));
+        setExtractingId((curr) => (curr === article.id ? null : curr));
       }
     },
-    [mobilizedIds, pushToast]
+    [extractedIds, pushToast]
   );
 
-  const toggleFeedAlwaysMobilize = useCallback(
+  const toggleFeedAlwaysExtract = useCallback(
     async (feedId: string) => {
       const sub = sidebar.subscriptions.find((s) => s.feedId === feedId);
       if (!sub) return;
-      const next = !sub.alwaysMobilize;
+      const next = !sub.alwaysExtract;
       setSidebar((prev) => ({
         ...prev,
         subscriptions: prev.subscriptions.map((s) =>
-          s.id === sub.id ? { ...s, alwaysMobilize: next } : s
+          s.id === sub.id ? { ...s, alwaysExtract: next } : s
         ),
       }));
       pushToast(
         next ? `Auto full text enabled for "${sub.title}"` : `Auto full text disabled for "${sub.title}"`
       );
       try {
-        const res = await api.updateSubscription(sub.id, { alwaysMobilize: next });
+        const res = await api.updateSubscription(sub.id, { alwaysExtract: next });
         setSidebar(res.sidebar);
         if (next) {
           const openArt = articlesRef.current.find(
             (a) => a.feedId === feedId && (a.id === expandedArticleId || (overlayOpen && articlesRef.current[selectedIndex]?.id === a.id) || (effectiveViewModeRef.current === 'column' && articlesRef.current[selectedIndex]?.id === a.id))
           );
           if (openArt) {
-            autoMobilizedAttemptedRef.current.delete(openArt.id);
-            void ensureMobilized(openArt, false);
+            autoExtractAttemptedRef.current.delete(openArt.id);
+            void ensureExtracted(openArt, false);
           }
         }
       } catch {
         void refreshSidebar();
       }
     },
-    [sidebar.subscriptions, expandedArticleId, overlayOpen, selectedIndex, ensureMobilized, pushToast, refreshSidebar]
+    [sidebar.subscriptions, expandedArticleId, overlayOpen, selectedIndex, ensureExtracted, pushToast, refreshSidebar]
   );
 
-  const toggleMobilize = useCallback(
+  const toggleExtract = useCallback(
     async (article: Article) => {
-      if (mobilizedIds.has(article.id)) {
-        setMobilizedIds((prev) => {
+      if (extractedIds.has(article.id)) {
+        setExtractedIds((prev) => {
           const next = new Set(prev);
           next.delete(article.id);
           return next;
@@ -856,28 +856,28 @@ export const App: React.FC = () => {
       }
 
       if (article.fullContentHtml) {
-        setMobilizedIds((prev) => new Set(prev).add(article.id));
-        telemetryRef.current.trackMobilize(article.id, article.feedId);
+        setExtractedIds((prev) => new Set(prev).add(article.id));
+        telemetryRef.current.trackExtract(article.id, article.feedId);
         pushToast('Showing full article');
         return;
       }
 
-      setMobilizingId(article.id);
+      setExtractingId(article.id);
       try {
-        const res = await api.mobilizeArticle(article.id);
+        const res = await api.extractArticle(article.id);
         setArticles((prev) =>
           prev.map((a) => (a.id === article.id ? { ...a, fullContentHtml: res.fullContentHtml } : a))
         );
-        setMobilizedIds((prev) => new Set(prev).add(article.id));
-        telemetryRef.current.trackMobilize(article.id, article.feedId);
+        setExtractedIds((prev) => new Set(prev).add(article.id));
+        telemetryRef.current.trackExtract(article.id, article.feedId);
         pushToast('Full article loaded');
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Could not extract full article');
       } finally {
-        setMobilizingId(null);
+        setExtractingId(null);
       }
     },
-    [mobilizedIds, pushToast]
+    [extractedIds, pushToast]
   );
 
   // Open / select article helper
@@ -970,19 +970,26 @@ export const App: React.FC = () => {
   const executeMarkAllRead = useCallback(
     async (targetStream: StreamTarget, targetTitle: string) => {
       if (targetStream.type === 'dashboard') return;
-      setArticles((prev) => prev.map((a) => ({ ...a, isRead: true })));
+      const isActiveStream = streamKey(targetStream) === streamKey(activeStream);
+      if (isActiveStream) {
+        setArticles((prev) => prev.map((a) => ({ ...a, isRead: true })));
+      }
       try {
         const res = await api.markAllRead(targetStream);
-        await refreshSidebar();
-        if (
-          preferences.filterMode === 'unread' &&
-          targetStream.type !== 'starred' &&
-          targetStream.type !== 'read_later'
-        ) {
-          setArticles([]);
-          setSelectedIndex(-1);
-          setExpandedArticleId(null);
-          setOverlayOpen(false);
+        if (isActiveStream) {
+          await refreshSidebar();
+          if (
+            preferences.filterMode === 'unread' &&
+            targetStream.type !== 'starred' &&
+            targetStream.type !== 'read_later'
+          ) {
+            setArticles([]);
+            setSelectedIndex(-1);
+            setExpandedArticleId(null);
+            setOverlayOpen(false);
+          }
+        } else {
+          await Promise.all([refreshSidebar(), loadArticles(null, false)]);
         }
         const undoPayload = res.undo;
         if (undoPayload) {
@@ -1008,7 +1015,7 @@ export const App: React.FC = () => {
         await Promise.all([refreshSidebar(), loadArticles(null, false)]);
       }
     },
-    [preferences.filterMode, refreshSidebar, pushToast, handleUndoMarkAllRead, loadArticles]
+    [activeStream, preferences.filterMode, refreshSidebar, pushToast, handleUndoMarkAllRead, loadArticles]
   );
 
   const getStreamUnreadEstimate = useCallback(
@@ -1034,24 +1041,29 @@ export const App: React.FC = () => {
     [sidebar, articles, hasMore]
   );
 
-  const handleMarkAllRead = useCallback(async () => {
-    if (activeStream.type === 'dashboard') return;
-    const { count, approximate } = getStreamUnreadEstimate(activeStream);
-    if (count === 0 && !approximate) {
-      pushToast('Already all caught up');
-      return;
-    }
-    if (count > 20 || (approximate && count >= 20)) {
-      setPendingMarkAllConfirm({
-        stream: activeStream,
-        title: streamTitle,
-        count,
-        approximate,
-      });
-      return;
-    }
-    await executeMarkAllRead(activeStream, streamTitle);
-  }, [activeStream, streamTitle, getStreamUnreadEstimate, pushToast, executeMarkAllRead]);
+  const handleMarkAllRead = useCallback(
+    async (overrideStream?: StreamTarget, overrideTitle?: string) => {
+      const targetStream = overrideStream ?? activeStream;
+      const targetTitle = overrideTitle ?? streamTitle;
+      if (targetStream.type === 'dashboard') return;
+      const { count, approximate } = getStreamUnreadEstimate(targetStream);
+      if (count === 0 && !approximate) {
+        pushToast('Already all caught up');
+        return;
+      }
+      if (count > 20 || (approximate && count >= 20)) {
+        setPendingMarkAllConfirm({
+          stream: targetStream,
+          title: targetTitle,
+          count,
+          approximate,
+        });
+        return;
+      }
+      await executeMarkAllRead(targetStream, targetTitle);
+    },
+    [activeStream, streamTitle, getStreamUnreadEstimate, pushToast, executeMarkAllRead]
+  );
 
   const syncingUnfetchedRef = useRef(false);
 
@@ -1213,8 +1225,14 @@ export const App: React.FC = () => {
 
   // Sidebar navigation items for Shift+j / Shift+k / Shift+n / Shift+p / Shift+o / Shift+x
   const sidebarNavItems = useMemo(
-    () => buildSidebarNavItems(sidebar, preferences.sidebarFilterMode, activeStream),
-    [sidebar, preferences.sidebarFilterMode, activeStream]
+    () =>
+      buildSidebarNavItems(
+        sidebar,
+        preferences.sidebarFilterMode,
+        activeStream,
+        preferences.sidebarSortMode
+      ),
+    [sidebar, preferences.sidebarFilterMode, preferences.sidebarSortMode, activeStream]
   );
 
   const jumpToNextUnreadFeed = useCallback(() => {
@@ -1257,13 +1275,13 @@ export const App: React.FC = () => {
     return selectedArticle ? selectedArticle.id : null;
   }, [activeStream.type, effectiveViewMode, expandedArticleId, overlayOpen, selectedArticle, isMobile]);
 
-  // Auto-mobilize opened article when its feed has "Always mobilize" enabled
+  // Auto-extract opened article when its feed has "Always extract" enabled
   useEffect(() => {
     if (!openArticleId) return;
     const art = articles.find((a) => a.id === openArticleId);
-    if (!art || !autoMobilizeFeedIds.has(art.feedId)) return;
-    void ensureMobilized(art, true);
-  }, [openArticleId, articles, autoMobilizeFeedIds, ensureMobilized]);
+    if (!art || !autoExtractFeedIds.has(art.feedId)) return;
+    void ensureExtracted(art, true);
+  }, [openArticleId, articles, autoExtractFeedIds, ensureExtracted]);
 
   // Active reading target for click & dwell-time telemetry (writes to ANALYTICS_DB)
   const activeReadingTarget: ActiveReadingTarget | null = useMemo(() => {
@@ -1507,7 +1525,7 @@ export const App: React.FC = () => {
       if (!selectedArticle.isRead) void setArticleReadState(selectedArticle, true, true);
       pushToast(background ? 'Opened in background tab' : 'Opened original article');
     },
-    onMobilizeArticle: () => {
+    onExtractArticle: () => {
       if (!selectedArticle) return;
       if (
         activeStream.type === 'dashboard' ||
@@ -1518,7 +1536,7 @@ export const App: React.FC = () => {
       } else if (effectiveViewMode === 'list' && expandedArticleId !== selectedArticle.id) {
         setExpandedArticleId(selectedArticle.id);
       }
-      void toggleMobilize(selectedArticle);
+      void toggleExtract(selectedArticle);
     },
     onEscape: () => {
       if (pendingMarkAllConfirm) setPendingMarkAllConfirm(null);
@@ -1658,6 +1676,20 @@ export const App: React.FC = () => {
     [pushToast, refreshSidebar, loadArticles]
   );
 
+  const handleSelectFeed = useCallback(
+    (feedId: string) => {
+      const sub = sidebar.subscriptions.find((s) => s.feedId === feedId);
+      if (!sub) {
+        pushToast('You are no longer subscribed to this feed');
+        return;
+      }
+      setOverlayOpen(false);
+      setExpandedArticleId(null);
+      navigateToStream({ type: 'feed', id: feedId });
+    },
+    [sidebar.subscriptions, navigateToStream, pushToast]
+  );
+
   if (showPricing) {
     return (
       <>
@@ -1774,17 +1806,18 @@ export const App: React.FC = () => {
     listDensity: preferences.listDensity,
     columnListWidth: preferences.columnListWidth,
     onChangeColumnListWidth: (width: number) => updatePrefs({ columnListWidth: width }),
-    mobilizedIds,
-    mobilizingId,
-    autoMobilizeFeedIds,
-    onToggleFeedAlwaysMobilize: (feedId: string) => void toggleFeedAlwaysMobilize(feedId),
+    extractedIds,
+    extractingId,
+    autoExtractFeedIds,
+    onToggleFeedAlwaysExtract: (feedId: string) => void toggleFeedAlwaysExtract(feedId),
+    onSelectFeed: handleSelectFeed,
     readingPaneRef: columnReadingPaneRef,
     onSelectIndex: selectArticleAt,
     onToggleExpand: toggleExpandAt,
     onToggleRead: (a: Article) => void setArticleReadState(a, !a.isRead),
     onToggleStar: (a: Article) => void toggleStar(a),
     onToggleReadLater: (a: Article) => void toggleReadLater(a),
-    onToggleMobilize: (a: Article) => void toggleMobilize(a),
+    onToggleExtract: (a: Article) => void toggleExtract(a),
     onOpenTags: (a: Article) => setTagPopoverArticleId(a.id),
     onOpenOriginal: (a: Article) => {
       telemetry.trackOutboundClick(a.id, a.feedId, effectiveViewMode);
@@ -1810,6 +1843,9 @@ export const App: React.FC = () => {
     highlightedSidebarKey,
     sidebarFilterMode: preferences.sidebarFilterMode,
     onChangeSidebarFilterMode: (mode: FilterMode) => updatePrefs({ sidebarFilterMode: mode }),
+    sidebarSortMode: preferences.sidebarSortMode,
+    onChangeSidebarSortMode: (mode: 'alpha' | 'unread') => updatePrefs({ sidebarSortMode: mode }),
+    onMarkStreamRead: (target: StreamTarget, label: string) => void handleMarkAllRead(target, label),
     onSelectStream: (target: StreamTarget) => {
       navigateToStream(target);
     },
@@ -1827,13 +1863,6 @@ export const App: React.FC = () => {
         pushToast(`Created folder "${name}"`);
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Failed to create folder');
-      }
-    },
-    onDeleteFolder: async (folderId: string) => {
-      const res = await api.deleteFolder(folderId);
-      setSidebar(res.sidebar);
-      if (activeStream.type === 'folder' && activeStream.id === folderId) {
-        setActiveStream({ type: 'all' });
       }
     },
     onReorderFolders: async (folderIds: string[]) => {
@@ -1910,15 +1939,6 @@ export const App: React.FC = () => {
         void refreshSidebar();
         pushToast('Failed to reorder feeds');
       }
-    },
-    onDeleteSubscription: async (subId: string) => {
-      const sub = sidebar.subscriptions.find((s) => s.id === subId);
-      const res = await api.deleteSubscription(subId);
-      setSidebar(res.sidebar);
-      if (sub && activeStream.type === 'feed' && activeStream.id === sub.feedId) {
-        setActiveStream({ type: 'all' });
-      }
-      pushToast('Unsubscribed');
     },
     onDeleteTag: async (tagId: string) => {
       const res = await api.deleteTag(tagId);
@@ -2040,10 +2060,10 @@ export const App: React.FC = () => {
               void sidebarProps.onCreateSavedSearch(name.trim(), query);
             }
           }}
-          feedAlwaysMobilize={activeFeedSubscription ? activeFeedSubscription.alwaysMobilize : null}
-          onToggleFeedAlwaysMobilize={
+          feedAlwaysExtract={activeFeedSubscription ? activeFeedSubscription.alwaysExtract : null}
+          onToggleFeedAlwaysExtract={
             activeFeedSubscription
-              ? () => void toggleFeedAlwaysMobilize(activeFeedSubscription.feedId)
+              ? () => void toggleFeedAlwaysExtract(activeFeedSubscription.feedId)
               : undefined
           }
           onRefresh={() => void handleRefresh()}
@@ -2230,9 +2250,9 @@ export const App: React.FC = () => {
           hasNext={selectedIndex < articles.length - 1}
           fontSize={preferences.fontSize}
           fontFamily={preferences.fontFamily}
-          showMobilized={mobilizedIds.has(selectedArticle.id)}
-          mobilizing={mobilizingId === selectedArticle.id}
-          alwaysMobilizeFeed={autoMobilizeFeedIds.has(selectedArticle.feedId)}
+          showExtracted={extractedIds.has(selectedArticle.id)}
+          extracting={extractingId === selectedArticle.id}
+          alwaysExtractFeed={autoExtractFeedIds.has(selectedArticle.feedId)}
           scrollContainerRef={modalScrollRef}
           onPrev={() => selectArticleAt(selectedIndex - 1, true)}
           onNext={() => selectArticleAt(selectedIndex + 1, true)}
@@ -2240,8 +2260,9 @@ export const App: React.FC = () => {
           onToggleRead={() => void setArticleReadState(selectedArticle, !selectedArticle.isRead)}
           onToggleStar={() => void toggleStar(selectedArticle)}
           onToggleReadLater={() => void toggleReadLater(selectedArticle)}
-          onToggleMobilize={() => void toggleMobilize(selectedArticle)}
-          onToggleAlwaysMobilizeFeed={() => void toggleFeedAlwaysMobilize(selectedArticle.feedId)}
+          onToggleExtract={() => void toggleExtract(selectedArticle)}
+          onToggleAlwaysExtractFeed={() => void toggleFeedAlwaysExtract(selectedArticle.feedId)}
+          onSelectFeed={handleSelectFeed}
           onOpenTags={() => setTagPopoverArticleId(selectedArticle.id)}
           onOpenOriginal={() => {
             telemetry.trackOutboundClick(selectedArticle.id, selectedArticle.feedId, 'modal');

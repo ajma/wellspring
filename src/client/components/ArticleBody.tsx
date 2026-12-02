@@ -7,11 +7,12 @@ interface ArticleBodyProps {
   article: Article;
   fontSize: number;
   fontFamily: FontFamily;
-  showMobilized: boolean;
-  mobilizing: boolean;
-  alwaysMobilizeFeed?: boolean;
-  onToggleMobilized: () => void;
-  onToggleAlwaysMobilizeFeed?: () => void;
+  showExtracted: boolean;
+  extracting: boolean;
+  alwaysExtractFeed?: boolean;
+  onToggleExtracted: () => void;
+  onToggleAlwaysExtractFeed?: () => void;
+  onSelectFeed?: (feedId: string) => void;
   onOutboundClick?: () => void;
   compactHeader?: boolean;
 }
@@ -20,21 +21,22 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
   article,
   fontSize,
   fontFamily,
-  showMobilized,
-  mobilizing,
-  alwaysMobilizeFeed = false,
-  onToggleMobilized,
-  onToggleAlwaysMobilizeFeed,
+  showExtracted,
+  extracting,
+  alwaysExtractFeed = false,
+  onToggleExtracted,
+  onToggleAlwaysExtractFeed,
+  onSelectFeed,
   onOutboundClick,
   compactHeader = false,
 }) => {
   const htmlToRender = useMemo(() => {
-    const raw = showMobilized && article.fullContentHtml ? article.fullContentHtml : article.contentHtml;
+    const raw = showExtracted && article.fullContentHtml ? article.fullContentHtml : article.contentHtml;
     if (!raw || raw.trim().length === 0) {
       return article.summary ? `<p>${article.summary}</p>` : '';
     }
     return sanitizeForRender(raw);
-  }, [article.contentHtml, article.fullContentHtml, article.summary, showMobilized]);
+  }, [article.contentHtml, article.fullContentHtml, article.summary, showExtracted]);
 
   const domain = getDomain(article.url);
 
@@ -43,19 +45,46 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
       {!compactHeader && (
         <header className="mb-4">
           <div className="flex flex-wrap items-center gap-1.5 text-xs mb-1.5" style={{ color: 'var(--text-muted)' }}>
-            {article.feedIconUrl && (
-              <img
-                src={article.feedIconUrl}
-                alt=""
-                className="w-4 h-4 rounded-sm object-cover"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).style.display = 'none';
+            {onSelectFeed ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectFeed(article.feedId);
                 }}
-              />
+                title={`View all articles from ${article.feedTitle}`}
+                className="inline-flex items-center gap-1.5 font-medium rounded hover:underline hover:text-[var(--accent)] cursor-pointer transition-colors"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {article.feedIconUrl && (
+                  <img
+                    src={article.feedIconUrl}
+                    alt=""
+                    className="w-4 h-4 rounded-sm object-cover shrink-0"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                )}
+                <span>{article.feedTitle}</span>
+              </button>
+            ) : (
+              <>
+                {article.feedIconUrl && (
+                  <img
+                    src={article.feedIconUrl}
+                    alt=""
+                    className="w-4 h-4 rounded-sm object-cover"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                )}
+                <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {article.feedTitle}
+                </span>
+              </>
             )}
-            <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {article.feedTitle}
-            </span>
             {article.author && (
               <>
                 <span>/</span>
@@ -99,8 +128,8 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
         </header>
       )}
 
-      {/* Mobilizer status bar */}
-      {showMobilized && article.fullContentHtml && (
+      {/* Article extractor status bar */}
+      {showExtracted && article.fullContentHtml && (
         <div
           className="mb-4 px-3 py-1.5 rounded-md text-xs flex items-center justify-between border"
           style={{
@@ -115,7 +144,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
           </span>
           <button
             type="button"
-            onClick={onToggleMobilized}
+            onClick={onToggleExtracted}
             className="underline hover:opacity-80 cursor-pointer"
           >
             Show RSS summary
@@ -123,7 +152,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
         </div>
       )}
 
-      {mobilizing && (
+      {extracting && (
         <div
           className="mb-4 px-3 py-2 rounded-md text-xs flex items-center gap-2 border"
           style={{
@@ -167,28 +196,28 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({
         </a>
         <button
           type="button"
-          onClick={onToggleMobilized}
-          disabled={mobilizing}
+          onClick={onToggleExtracted}
+          disabled={extracting}
           className="touch-action-btn inline-flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer disabled:opacity-60"
           style={{
-            borderColor: showMobilized ? 'var(--accent)' : 'var(--border-strong)',
-            color: showMobilized ? 'var(--accent)' : 'var(--text-secondary)',
-            backgroundColor: showMobilized ? 'var(--accent-subtle)' : 'transparent',
+            borderColor: showExtracted ? 'var(--accent)' : 'var(--border-strong)',
+            color: showExtracted ? 'var(--accent)' : 'var(--text-secondary)',
+            backgroundColor: showExtracted ? 'var(--accent-subtle)' : 'transparent',
           }}
         >
           <FileText className="w-4 h-4" />
-          <span>{showMobilized ? 'Showing full text' : 'Load full text'}</span>
+          <span>{showExtracted ? 'Showing full text' : 'Load full text'}</span>
           <kbd className="hidden md:inline-flex ml-1">w</kbd>
         </button>
-        {onToggleAlwaysMobilizeFeed && (
+        {onToggleAlwaysExtractFeed && (
           <label
             className="inline-flex items-center gap-1.5 text-xs cursor-pointer select-none"
-            style={{ color: alwaysMobilizeFeed ? 'var(--accent)' : 'var(--text-muted)' }}
+            style={{ color: alwaysExtractFeed ? 'var(--accent)' : 'var(--text-muted)' }}
           >
             <input
               type="checkbox"
-              checked={alwaysMobilizeFeed}
-              onChange={onToggleAlwaysMobilizeFeed}
+              checked={alwaysExtractFeed}
+              onChange={onToggleAlwaysExtractFeed}
               className="cursor-pointer"
             />
             <span>Always for this feed</span>

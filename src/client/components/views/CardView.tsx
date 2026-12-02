@@ -9,6 +9,7 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
   articles,
   selectedIndex,
   onSelectIndex,
+  onSelectFeed,
   onToggleRead,
   onToggleStar,
   onToggleReadLater,
@@ -92,17 +93,27 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
 
               <div className="p-3.5 flex-1 flex flex-col">
                 <div className="flex items-center gap-1.5 text-[11px] mb-1.5" style={{ color: 'var(--text-muted)' }}>
-                  {article.feedIconUrl && (
-                    <img
-                      src={article.feedIconUrl}
-                      alt=""
-                      className="w-3.5 h-3.5 rounded-sm object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = 'none';
-                      }}
-                    />
-                  )}
-                  <span className="truncate font-medium">{article.feedTitle}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectFeed?.(article.feedId);
+                    }}
+                    title={`View all articles from ${article.feedTitle}`}
+                    className="inline-flex items-center gap-1.5 min-w-0 hover:underline hover:text-[var(--accent)] cursor-pointer transition-colors"
+                  >
+                    {article.feedIconUrl && (
+                      <img
+                        src={article.feedIconUrl}
+                        alt=""
+                        className="w-3.5 h-3.5 rounded-sm object-cover shrink-0"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    )}
+                    <span className="truncate font-medium">{article.feedTitle}</span>
+                  </button>
                   <span>/</span>
                   <span className="shrink-0 tabular-nums">{formatRelativeTime(article.publishedAt)}</span>
                 </div>

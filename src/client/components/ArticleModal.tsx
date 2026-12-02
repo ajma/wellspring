@@ -11,9 +11,9 @@ interface ArticleModalProps {
   hasNext: boolean;
   fontSize: number;
   fontFamily: FontFamily;
-  showMobilized: boolean;
-  mobilizing: boolean;
-  alwaysMobilizeFeed?: boolean;
+  showExtracted: boolean;
+  extracting: boolean;
+  alwaysExtractFeed?: boolean;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   onPrev: () => void;
   onNext: () => void;
@@ -21,8 +21,9 @@ interface ArticleModalProps {
   onToggleRead: () => void;
   onToggleStar: () => void;
   onToggleReadLater: () => void;
-  onToggleMobilize: () => void;
-  onToggleAlwaysMobilizeFeed?: () => void;
+  onToggleExtract: () => void;
+  onToggleAlwaysExtractFeed?: () => void;
+  onSelectFeed?: (feedId: string) => void;
   onOpenTags: () => void;
   onOpenOriginal: () => void;
   onOutboundClick?: () => void;
@@ -36,9 +37,9 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
   hasNext,
   fontSize,
   fontFamily,
-  showMobilized,
-  mobilizing,
-  alwaysMobilizeFeed = false,
+  showExtracted,
+  extracting,
+  alwaysExtractFeed = false,
   scrollContainerRef,
   onPrev,
   onNext,
@@ -46,8 +47,9 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
   onToggleRead,
   onToggleStar,
   onToggleReadLater,
-  onToggleMobilize,
-  onToggleAlwaysMobilizeFeed,
+  onToggleExtract,
+  onToggleAlwaysExtractFeed,
+  onSelectFeed,
   onOpenTags,
   onOpenOriginal,
   onOutboundClick,
@@ -115,12 +117,12 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
           <div className="min-w-0 flex-1">
             <ArticleActionsBar
               article={article}
-              showMobilized={showMobilized}
-              mobilizing={mobilizing}
+              showExtracted={showExtracted}
+              extracting={extracting}
               onToggleRead={onToggleRead}
               onToggleStar={onToggleStar}
               onToggleReadLater={onToggleReadLater}
-              onToggleMobilize={onToggleMobilize}
+              onToggleExtract={onToggleExtract}
               onOpenTags={onOpenTags}
               onOpenOriginal={onOpenOriginal}
               onMarkAboveRead={onMarkAboveRead}
@@ -206,11 +208,12 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                 article={article}
                 fontSize={fontSize}
                 fontFamily={fontFamily}
-                showMobilized={showMobilized}
-                mobilizing={mobilizing}
-                alwaysMobilizeFeed={alwaysMobilizeFeed}
-                onToggleMobilized={onToggleMobilize}
-                onToggleAlwaysMobilizeFeed={onToggleAlwaysMobilizeFeed}
+                showExtracted={showExtracted}
+                extracting={extracting}
+                alwaysExtractFeed={alwaysExtractFeed}
+                onToggleExtracted={onToggleExtract}
+                onToggleAlwaysExtractFeed={onToggleAlwaysExtractFeed}
+                onSelectFeed={onSelectFeed}
                 onOutboundClick={onOutboundClick}
               />
             </div>

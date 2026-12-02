@@ -9,6 +9,7 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
   articles,
   selectedIndex,
   onSelectIndex,
+  onSelectFeed,
   onToggleRead,
   onToggleStar,
   onToggleReadLater,
@@ -57,19 +58,28 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
                       style={{ backgroundColor: 'var(--accent)' }}
                     />
                   )}
-                  {article.feedIconUrl && (
-                    <img
-                      src={article.feedIconUrl}
-                      alt=""
-                      className="w-3.5 h-3.5 rounded-sm object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = 'none';
-                      }}
-                    />
-                  )}
-                  <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    {article.feedTitle}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectFeed?.(article.feedId);
+                    }}
+                    title={`View all articles from ${article.feedTitle}`}
+                    className="inline-flex items-center gap-1.5 font-medium hover:underline hover:text-[var(--accent)] cursor-pointer transition-colors"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {article.feedIconUrl && (
+                      <img
+                        src={article.feedIconUrl}
+                        alt=""
+                        className="w-3.5 h-3.5 rounded-sm object-cover shrink-0"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    )}
+                    <span>{article.feedTitle}</span>
+                  </button>
                   {article.author && (
                     <>
                       <span>/</span>

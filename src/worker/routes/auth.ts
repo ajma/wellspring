@@ -216,6 +216,7 @@ authRoutes.patch('/preferences', requireAuth, async (c) => {
   merged.sortOrder = merged.sortOrder === 'oldest' ? 'oldest' : 'newest';
   merged.filterMode = merged.filterMode === 'all' ? 'all' : 'unread';
   merged.sidebarFilterMode = merged.sidebarFilterMode === 'unread' ? 'unread' : 'all';
+  merged.sidebarSortMode = merged.sidebarSortMode === 'unread' ? 'unread' : 'alpha';
   merged.fontSize = Math.max(13, Math.min(22, Number(merged.fontSize) || 16));
   merged.columnListWidth = Math.max(260, Math.min(760, Math.round(Number(merged.columnListWidth) || 400)));
   merged.markReadOnOpen = Boolean(merged.markReadOnOpen);

@@ -35,8 +35,8 @@ interface TopBarProps {
   onOpenSearch: () => void;
   onClearSearch: () => void;
   onSaveSearch?: (query: string) => void;
-  feedAlwaysMobilize?: boolean | null;
-  onToggleFeedAlwaysMobilize?: () => void;
+  feedAlwaysExtract?: boolean | null;
+  onToggleFeedAlwaysExtract?: () => void;
   onRefresh: () => void;
   onMarkAllRead: () => void;
 }
@@ -72,8 +72,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenSearch,
   onClearSearch,
   onSaveSearch,
-  feedAlwaysMobilize = null,
-  onToggleFeedAlwaysMobilize,
+  feedAlwaysExtract = null,
+  onToggleFeedAlwaysExtract,
   onRefresh,
   onMarkAllRead,
 }) => {
@@ -83,11 +83,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const placeholder = searchScopeLabel ? `Search ${searchScopeLabel} or jump…` : 'Search Wellspring or jump…';
   const hasActiveSearch = activeSearchQuery.trim().length > 0;
 
-  const renderSearchBar = (mobile: boolean) => (
+  const renderDesktopSearchBar = () => (
     <div
-      className={`flex items-center gap-1 rounded-lg border transition-colors ${
-        mobile ? 'w-full min-h-10 px-2.5 py-1.5' : 'w-full h-8 px-2.5'
-      }`}
+      className="flex items-center gap-1 rounded-lg border transition-colors w-full h-8 px-2.5"
       style={{
         backgroundColor: 'var(--bg-chrome)',
         borderColor: hasActiveSearch ? 'var(--accent)' : 'var(--border-strong)',
@@ -100,7 +98,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         title={`Search & quick actions (${shortcutLabel})`}
       >
         <Search
-          className={mobile ? 'w-[18px] h-[18px] shrink-0' : 'w-4 h-4 shrink-0'}
+          className="w-4 h-4 shrink-0"
           style={{ color: hasActiveSearch ? 'var(--accent)' : 'var(--text-muted)' }}
         />
         {hasActiveSearch ? (
@@ -113,10 +111,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </span>
         ) : (
-          <span
-            className={`truncate ${mobile ? 'text-sm' : 'text-xs'}`}
-            style={{ color: 'var(--text-muted)' }}
-          >
+          <span className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
             {placeholder}
           </span>
         )}
@@ -132,7 +127,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer inline-flex items-center gap-1 text-[11px] font-medium"
               style={{ color: 'var(--accent)' }}
             >
-              <BookmarkPlus className={mobile ? 'w-[18px] h-[18px]' : 'w-3.5 h-3.5'} />
+              <BookmarkPlus className="w-3.5 h-3.5" />
               <span className="hidden lg:inline">Save</span>
             </button>
           )}
@@ -144,13 +139,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: 'var(--text-muted)' }}
           >
-            <X className={mobile ? 'w-[18px] h-[18px]' : 'w-3.5 h-3.5'} />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       ) : (
-        !mobile && (
-          <kbd className="hidden md:inline-flex shrink-0 text-[10px] opacity-80">{shortcutLabel}</kbd>
-        )
+        <kbd className="hidden md:inline-flex shrink-0 text-[10px] opacity-80">{shortcutLabel}</kbd>
       )}
     </div>
   );
@@ -161,9 +154,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border)' }}
     >
       {/* Primary top bar */}
-      <div className="min-h-12 py-1 md:py-0 px-2 sm:px-4 flex items-center justify-between gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(280px,440px)_minmax(0,1fr)]">
+      <div className="min-h-12 py-1 md:py-0 px-2 sm:px-4 flex items-center justify-between gap-2 lg:gap-3">
         {/* Left: sidebar toggle + stream title */}
-        <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink">
           <button
             type="button"
             onClick={onToggleSidebar}
@@ -189,12 +182,28 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         {/* Center: Perpetual unified Search & Quick Actions bar (Desktop md+) */}
-        <div className="hidden md:flex items-center justify-center flex-1 max-w-md xl:max-w-none mx-auto w-full min-w-[200px]">
-          {renderSearchBar(false)}
+        <div className="hidden md:flex items-center justify-center flex-1 min-w-0 px-1">
+          <div className="w-full max-w-[240px] lg:max-w-[300px] xl:max-w-[340px]">
+            {renderDesktopSearchBar()}
+          </div>
         </div>
 
         {/* Right controls */}
         <div className="flex items-center justify-end gap-1 sm:gap-2 shrink-0">
+          {/* Mobile Search icon button (< md only) */}
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            title="Search & quick actions"
+            aria-label="Search"
+            className="md:hidden touch-icon-btn p-2.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{
+              backgroundColor: hasActiveSearch ? 'var(--accent-subtle)' : 'transparent',
+              color: hasActiveSearch ? 'var(--accent)' : 'var(--text-secondary)',
+            }}
+          >
+            <Search className="w-5 h-5" />
+          </button>
           {/* Desktop Unread / All filter */}
           {!isDashboard && (
             <div
@@ -277,20 +286,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
 
           {/* Per-feed Auto full text toggle */}
-          {feedAlwaysMobilize !== null && onToggleFeedAlwaysMobilize && (
+          {feedAlwaysExtract !== null && onToggleFeedAlwaysExtract && (
             <button
               type="button"
-              onClick={onToggleFeedAlwaysMobilize}
+              onClick={onToggleFeedAlwaysExtract}
               title={
-                feedAlwaysMobilize
+                feedAlwaysExtract
                   ? 'Always load full text for this feed (enabled)'
                   : 'Always load full text for this feed'
               }
               className="touch-icon-btn p-2.5 md:px-2 md:py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{
-                borderColor: feedAlwaysMobilize ? 'var(--accent)' : 'var(--border-strong)',
-                backgroundColor: feedAlwaysMobilize ? 'var(--accent-subtle)' : 'transparent',
-                color: feedAlwaysMobilize ? 'var(--accent)' : 'var(--text-secondary)',
+                borderColor: feedAlwaysExtract ? 'var(--accent)' : 'var(--border-strong)',
+                backgroundColor: feedAlwaysExtract ? 'var(--accent-subtle)' : 'transparent',
+                color: feedAlwaysExtract ? 'var(--accent)' : 'var(--text-secondary)',
               }}
             >
               <FileText className="w-5 h-5 md:w-4 md:h-4" />
@@ -326,10 +335,63 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Perpetual Mobile Search Bar (< md) */}
-      <div className="md:hidden px-2.5 pb-2">
-        {renderSearchBar(true)}
-      </div>
+      {/* Mobile active-search indicator chip (only shown while a search filter is active) */}
+      {hasActiveSearch && (
+        <div
+          className="md:hidden px-2.5 pb-2 flex items-center justify-between gap-2"
+        >
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-xs px-2.5 py-1.5 rounded-lg border cursor-pointer"
+            style={{
+              backgroundColor: 'var(--accent-subtle)',
+              borderColor: 'var(--accent)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+            <span className="truncate font-medium">
+              {activeSearchQuery}
+              {searchScopeLabel && (
+                <span className="font-normal ml-1" style={{ color: 'var(--text-muted)' }}>
+                  in {searchScopeLabel}
+                </span>
+              )}
+            </span>
+          </button>
+          {onSaveSearch && (
+            <button
+              type="button"
+              onClick={() => onSaveSearch(activeSearchQuery.trim())}
+              title="Save as Smart Stream (Pro)"
+              aria-label="Save as Smart Stream"
+              className="touch-icon-btn p-2 rounded-lg border cursor-pointer shrink-0"
+              style={{
+                borderColor: 'var(--border-strong)',
+                color: 'var(--accent)',
+                backgroundColor: 'var(--bg-canvas)',
+              }}
+            >
+              <BookmarkPlus className="w-[18px] h-[18px]" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClearSearch}
+            title="Clear search"
+            aria-label="Clear search"
+            className="touch-icon-btn p-2 rounded-lg border cursor-pointer shrink-0"
+            style={{
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-muted)',
+              backgroundColor: 'var(--bg-canvas)',
+            }}
+          >
+            <X className="w-[18px] h-[18px]" />
+          </button>
+        </div>
+      )}
 
       {/* Mobile Secondary Controls Strip (Filter, Sort, Views) */}
       {!isDashboard && (

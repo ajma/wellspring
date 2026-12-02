@@ -19,16 +19,17 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
   fontFamily,
   columnListWidth,
   onChangeColumnListWidth,
-  mobilizedIds,
-  mobilizingId,
-  autoMobilizeFeedIds,
-  onToggleFeedAlwaysMobilize,
+  extractedIds,
+  extractingId,
+  autoExtractFeedIds,
+  onToggleFeedAlwaysExtract,
+  onSelectFeed,
   readingPaneRef,
   onSelectIndex,
   onToggleRead,
   onToggleStar,
   onToggleReadLater,
-  onToggleMobilize,
+  onToggleExtract,
   onOpenTags,
   onOpenOriginal,
   onTrackOutboundClick,
@@ -164,19 +165,29 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
                       style={{ backgroundColor: 'var(--accent)' }}
                     />
                   )}
-                  {article.feedIconUrl && (
-                    <img
-                      src={article.feedIconUrl}
-                      alt=""
-                      className="w-3.5 h-3.5 rounded-sm shrink-0 object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = 'none';
-                      }}
-                    />
-                  )}
-                  <span className="truncate font-medium" style={{ color: 'var(--text-muted)' }}>
-                    {article.feedTitle}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectFeed?.(article.feedId);
+                    }}
+                    title={`View all articles from ${article.feedTitle}`}
+                    className="inline-flex items-center gap-1.5 min-w-0 text-left hover:underline hover:text-[var(--accent)] cursor-pointer transition-colors"
+                  >
+                    {article.feedIconUrl && (
+                      <img
+                        src={article.feedIconUrl}
+                        alt=""
+                        className="w-3.5 h-3.5 rounded-sm shrink-0 object-cover"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    )}
+                    <span className="truncate font-medium" style={{ color: 'var(--text-muted)' }}>
+                      {article.feedTitle}
+                    </span>
+                  </button>
                 </div>
                 <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
                   <button
@@ -318,12 +329,12 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
             >
               <ArticleActionsBar
                 article={activeArticle}
-                showMobilized={mobilizedIds.has(activeArticle.id)}
-                mobilizing={mobilizingId === activeArticle.id}
+                showExtracted={extractedIds.has(activeArticle.id)}
+                extracting={extractingId === activeArticle.id}
                 onToggleRead={() => onToggleRead(activeArticle)}
                 onToggleStar={() => onToggleStar(activeArticle)}
                 onToggleReadLater={() => onToggleReadLater(activeArticle)}
-                onToggleMobilize={() => onToggleMobilize(activeArticle)}
+                onToggleExtract={() => onToggleExtract(activeArticle)}
                 onOpenTags={() => onOpenTags(activeArticle)}
                 onOpenOriginal={() => onOpenOriginal(activeArticle)}
                 onMarkAboveRead={() => onMarkAboveRead(Math.max(0, selectedIndex))}
@@ -340,11 +351,12 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
                   article={activeArticle}
                   fontSize={fontSize}
                   fontFamily={fontFamily}
-                  showMobilized={mobilizedIds.has(activeArticle.id)}
-                  mobilizing={mobilizingId === activeArticle.id}
-                  alwaysMobilizeFeed={autoMobilizeFeedIds.has(activeArticle.feedId)}
-                  onToggleMobilized={() => onToggleMobilize(activeArticle)}
-                  onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(activeArticle.feedId)}
+                  showExtracted={extractedIds.has(activeArticle.id)}
+                  extracting={extractingId === activeArticle.id}
+                  alwaysExtractFeed={autoExtractFeedIds.has(activeArticle.feedId)}
+                  onToggleExtracted={() => onToggleExtract(activeArticle)}
+                  onToggleAlwaysExtractFeed={() => onToggleFeedAlwaysExtract(activeArticle.feedId)}
+                  onSelectFeed={onSelectFeed}
                   onOutboundClick={() => onTrackOutboundClick?.(activeArticle)}
                 />
               </div>

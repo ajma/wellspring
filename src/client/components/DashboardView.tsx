@@ -302,7 +302,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             >
               <div className="min-w-0 flex-1">
                 <div className="text-xs mb-0.5 flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-                  <span className="font-medium truncate">{article.feedTitle}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onNavigate({ type: 'feed', id: article.feedId });
+                    }}
+                    title={`View all articles from ${article.feedTitle}`}
+                    className="inline-flex items-center gap-1.5 min-w-0 font-medium hover:underline hover:text-[var(--accent)] cursor-pointer transition-colors"
+                  >
+                    {article.feedIconUrl && (
+                      <img
+                        src={article.feedIconUrl}
+                        alt=""
+                        className="w-3.5 h-3.5 rounded-sm shrink-0 object-cover"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    )}
+                    <span className="truncate">{article.feedTitle}</span>
+                  </button>
                   <span>/</span>
                   <span className="shrink-0">{formatRelativeTime(article.publishedAt)}</span>
                 </div>

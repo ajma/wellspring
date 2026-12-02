@@ -306,12 +306,8 @@ export const QuickAccessModal: React.FC<QuickAccessModalProps> = ({
     const filteredActions = actionItems.filter(matchesQuery);
     const filteredJumps = jumpItems.filter(matchesQuery);
 
-    // For g+u (feeds) and g+t (folders/tags), prioritize jump matches ahead of FTS rows
-    if (scope !== 'all') {
-      return [...filteredJumps, ...searchRows];
-    }
-
-    return [...searchRows, ...filteredActions, ...filteredJumps];
+    // Section order: Quick actions -> Jump to -> Full-text search
+    return [...filteredActions, ...filteredJumps, ...searchRows];
   }, [
     query,
     scope,

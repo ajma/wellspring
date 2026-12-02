@@ -15,17 +15,18 @@ export interface ArticleViewCommonProps {
   listDensity: ListDensity;
   columnListWidth: number;
   onChangeColumnListWidth: (width: number) => void;
-  mobilizedIds: Set<string>;
-  mobilizingId: string | null;
-  autoMobilizeFeedIds: Set<string>;
-  onToggleFeedAlwaysMobilize: (feedId: string) => void;
+  extractedIds: Set<string>;
+  extractingId: string | null;
+  autoExtractFeedIds: Set<string>;
+  onToggleFeedAlwaysExtract: (feedId: string) => void;
+  onSelectFeed?: (feedId: string) => void;
   readingPaneRef?: React.RefObject<HTMLDivElement | null>;
   onSelectIndex: (index: number, open: boolean) => void;
   onToggleExpand: (index: number) => void;
   onToggleRead: (article: Article) => void;
   onToggleStar: (article: Article) => void;
   onToggleReadLater: (article: Article) => void;
-  onToggleMobilize: (article: Article) => void;
+  onToggleExtract: (article: Article) => void;
   onOpenTags: (article: Article) => void;
   onOpenOriginal: (article: Article) => void;
   onTrackOutboundClick?: (article: Article) => void;
@@ -45,7 +46,7 @@ interface ExpandableArticlePanelProps {
 
 /**
  * Zero-re-render, DOM-driven height accordion panel.
- * Re-renders from marking read, starring, or mobilizing never re-trigger the animation.
+ * Re-renders from marking read, starring, or extracting full text never re-trigger the animation.
  */
 const ExpandableArticlePanel: React.FC<ExpandableArticlePanelProps> = ({
   open,
@@ -169,16 +170,17 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
   fontSize,
   fontFamily,
   listDensity,
-  mobilizedIds,
-  mobilizingId,
-  autoMobilizeFeedIds,
-  onToggleFeedAlwaysMobilize,
+  extractedIds,
+  extractingId,
+  autoExtractFeedIds,
+  onToggleFeedAlwaysExtract,
+  onSelectFeed,
   onToggleExpand,
   onTrackOutboundClick,
   onToggleRead,
   onToggleStar,
   onToggleReadLater,
-  onToggleMobilize,
+  onToggleExtract,
   onOpenTags,
   onOpenOriginal,
   onMarkAboveRead,
@@ -195,7 +197,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
   const prevExpandedRef = useRef<string | null>(expandedArticleId);
   const [closingId, setClosingId] = useState<string | null>(null);
 
-  // Only runs when expandedArticleId actually changes (never on read/star/mobilize updates)
+  // Only runs when expandedArticleId actually changes (never on read/star/extract updates)
   useEffect(() => {
     const prev = prevExpandedRef.current;
     prevExpandedRef.current = expandedArticleId;
@@ -237,8 +239,8 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
         const isExpanded = expandedArticleId === article.id;
         const isClosing = closingId === article.id && !isExpanded;
         const showPanel = isExpanded || isClosing;
-        const showMobilized = mobilizedIds.has(article.id);
-        const mobilizing = mobilizingId === article.id;
+        const showExtracted = extractedIds.has(article.id);
+        const extracting = extractingId === article.id;
 
         return (
           <div
@@ -267,7 +269,15 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
               {/* Mobile touch-friendly layout (< sm) */}
               <div className="sm:hidden py-1.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectFeed?.(article.feedId);
+                    }}
+                    title={`View all articles from ${article.feedTitle}`}
+                    className="flex items-center gap-1.5 min-w-0 text-left hover:underline hover:text-[var(--accent)] cursor-pointer transition-colors"
+                  >
                     {article.feedIconUrl && (
                       <img
                         src={article.feedIconUrl}
@@ -284,7 +294,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                     >
                       {article.feedTitle}
                     </span>
-                  </div>
+                  </button>
                   <span className="shrink-0 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     {formatRelativeTime(article.publishedAt)}
                   </span>
@@ -400,23 +410,33 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                 </button>
 
                 {/* Feed source */}
-                <div className="w-36 md:w-48 xl:w-56 shrink-0 flex items-center gap-1.5 min-w-0">
-                  {article.feedIconUrl && (
-                    <img
-                      src={article.feedIconUrl}
-                      alt=""
-                      className="w-3.5 h-3.5 rounded-sm shrink-0 object-cover"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).style.display = 'none';
-                      }}
-                    />
-                  )}
-                  <span
-                    className="truncate text-xs"
-                    style={{ color: article.isRead ? 'var(--text-read)' : 'var(--text-secondary)' }}
+                <div className="w-28 md:w-32 lg:w-36 shrink-0 flex items-center min-w-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectFeed?.(article.feedId);
+                    }}
+                    title={`View all articles from ${article.feedTitle}`}
+                    className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-left hover:underline hover:text-[var(--accent)] cursor-pointer transition-colors"
                   >
-                    {article.feedTitle}
-                  </span>
+                    {article.feedIconUrl && (
+                      <img
+                        src={article.feedIconUrl}
+                        alt=""
+                        className="w-3.5 h-3.5 rounded-sm shrink-0 object-cover"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                    )}
+                    <span
+                      className="truncate text-xs"
+                      style={{ color: article.isRead ? 'var(--text-read)' : 'var(--text-secondary)' }}
+                    >
+                      {article.feedTitle}
+                    </span>
+                  </button>
                 </div>
 
                 {/* Headline + inline snippet */}
@@ -495,12 +515,12 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                   >
                     <ArticleActionsBar
                       article={article}
-                      showMobilized={showMobilized}
-                      mobilizing={mobilizing}
+                      showExtracted={showExtracted}
+                      extracting={extracting}
                       onToggleRead={() => onToggleRead(article)}
                       onToggleStar={() => onToggleStar(article)}
                       onToggleReadLater={() => onToggleReadLater(article)}
-                      onToggleMobilize={() => onToggleMobilize(article)}
+                      onToggleExtract={() => onToggleExtract(article)}
                       onOpenTags={() => onOpenTags(article)}
                       onOpenOriginal={() => onOpenOriginal(article)}
                       onMarkAboveRead={() => onMarkAboveRead(idx)}
@@ -512,11 +532,12 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                       article={article}
                       fontSize={fontSize}
                       fontFamily={fontFamily}
-                      showMobilized={showMobilized}
-                      mobilizing={mobilizing}
-                      alwaysMobilizeFeed={autoMobilizeFeedIds.has(article.feedId)}
-                      onToggleMobilized={() => onToggleMobilize(article)}
-                      onToggleAlwaysMobilizeFeed={() => onToggleFeedAlwaysMobilize(article.feedId)}
+                      showExtracted={showExtracted}
+                      extracting={extracting}
+                      alwaysExtractFeed={autoExtractFeedIds.has(article.feedId)}
+                      onToggleExtracted={() => onToggleExtract(article)}
+                      onToggleAlwaysExtractFeed={() => onToggleFeedAlwaysExtract(article.feedId)}
+                      onSelectFeed={onSelectFeed}
                       onOutboundClick={() => onTrackOutboundClick?.(article)}
                     />
                   </div>

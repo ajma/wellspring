@@ -20,8 +20,19 @@ import {
   GripVertical,
   Shield,
   X,
+  ArrowDownAZ,
+  ArrowDownWideNarrow,
+  CheckCheck,
 } from 'lucide-react';
-import type { FilterMode, SidebarSnapshot, StreamTarget, Subscription, User } from '../../shared/types';
+import type {
+  FilterMode,
+  Folder,
+  SidebarSnapshot,
+  SidebarSortMode,
+  StreamTarget,
+  Subscription,
+  User,
+} from '../../shared/types';
 
 export interface SidebarNavItem {
   key: string;
@@ -31,10 +42,29 @@ export interface SidebarNavItem {
   folderId?: string;
 }
 
+export function sortSidebarFolders(folders: Folder[], sortMode: SidebarSortMode): Folder[] {
+  return [...folders].sort((a, b) => {
+    if (sortMode === 'unread' && b.unreadCount !== a.unreadCount) {
+      return b.unreadCount - a.unreadCount;
+    }
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+}
+
+export function sortSidebarSubscriptions(subs: Subscription[], sortMode: SidebarSortMode): Subscription[] {
+  return [...subs].sort((a, b) => {
+    if (sortMode === 'unread' && b.unreadCount !== a.unreadCount) {
+      return b.unreadCount - a.unreadCount;
+    }
+    return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+  });
+}
+
 export function buildSidebarNavItems(
   sidebar: SidebarSnapshot,
   sidebarFilterMode: FilterMode = 'all',
-  activeStream?: StreamTarget
+  activeStream?: StreamTarget,
+  sidebarSortMode: SidebarSortMode = 'alpha'
 ): SidebarNavItem[] {
   const items: SidebarNavItem[] = [
     { key: 'dashboard', target: { type: 'dashboard' }, label: 'Dashboard' },
@@ -47,11 +77,14 @@ export function buildSidebarNavItems(
   const activeFeedId = activeStream?.type === 'feed' ? activeStream.id : null;
   const activeFolderId = activeStream?.type === 'folder' ? activeStream.id : null;
 
-  for (const folder of sidebar.folders) {
-    const folderSubs = sidebar.subscriptions.filter(
-      (s) =>
-        s.folderId === folder.id &&
-        (!onlyUnread || s.unreadCount > 0 || s.feedId === activeFeedId)
+  for (const folder of sortSidebarFolders(sidebar.folders, sidebarSortMode)) {
+    const folderSubs = sortSidebarSubscriptions(
+      sidebar.subscriptions.filter(
+        (s) =>
+          s.folderId === folder.id &&
+          (!onlyUnread || s.unreadCount > 0 || s.feedId === activeFeedId)
+      ),
+      sidebarSortMode
     );
     if (
       onlyUnread &&
@@ -80,8 +113,11 @@ export function buildSidebarNavItems(
     }
   }
 
-  const ungrouped = sidebar.subscriptions.filter(
-    (s) => !s.folderId && (!onlyUnread || s.unreadCount > 0 || s.feedId === activeFeedId)
+  const ungrouped = sortSidebarSubscriptions(
+    sidebar.subscriptions.filter(
+      (s) => !s.folderId && (!onlyUnread || s.unreadCount > 0 || s.feedId === activeFeedId)
+    ),
+    sidebarSortMode
   );
   for (const sub of ungrouped) {
     items.push({
@@ -135,6 +171,42 @@ const DropLine: React.FC = () => (
   </div>
 );
 
+const UnreadMarkReadBadge: React.FC<{
+  count: number;
+  label: string;
+  compact?: boolean;
+  pill?: boolean;
+  onMarkRead: () => void;
+}> = ({ count, label, compact = false, pill = false, onMarkRead }) => {
+  if (count <= 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onMarkRead();
+      }}
+      title={`Mark all ${count.toLocaleString()} unread in ${label} as read`}
+      aria-label={`Mark all ${count.toLocaleString()} unread in ${label} as read`}
+      className={`group/unread inline-flex items-center justify-center shrink-0 rounded cursor-pointer transition-colors ${
+        pill
+          ? 'min-w-[26px] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums hover:bg-[var(--accent)] hover:text-white'
+          : `min-w-[24px] px-1 py-0.5 ${compact ? 'text-[11px]' : 'text-xs'} font-semibold tabular-nums hover:bg-[var(--accent-subtle)] hover:text-[var(--accent)]`
+      }`}
+      style={
+        pill
+          ? { backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }
+          : { color: 'var(--text-muted)' }
+      }
+    >
+      <span className="group-hover/unread:hidden group-focus-visible/unread:hidden">
+        {count}
+      </span>
+      <CheckCheck className="hidden group-hover/unread:block group-focus-visible/unread:block w-3.5 h-3.5" />
+    </button>
+  );
+};
+
 interface SidebarProps {
   user: User;
   sidebar: SidebarSnapshot;
@@ -142,17 +214,18 @@ interface SidebarProps {
   highlightedSidebarKey: string | null;
   sidebarFilterMode: FilterMode;
   onChangeSidebarFilterMode: (mode: FilterMode) => void;
+  sidebarSortMode: SidebarSortMode;
+  onChangeSidebarSortMode: (mode: SidebarSortMode) => void;
+  onMarkStreamRead: (target: StreamTarget, label: string) => void;
   onSelectStream: (target: StreamTarget) => void;
   onToggleFolderCollapse: (folderId: string, collapsed: boolean) => void;
   onCreateFolder: (name: string) => Promise<void>;
-  onDeleteFolder: (folderId: string) => Promise<void>;
   onReorderFolders: (folderIds: string[]) => Promise<void>;
   onReorderSubscriptions: (
     items: Array<{ id: string; folderId: string | null; sortOrder: number }>,
     expandFolderId?: string | null,
     toastMessage?: string
   ) => Promise<void>;
-  onDeleteSubscription: (subId: string) => Promise<void>;
   onDeleteTag: (tagId: string) => Promise<void>;
   onCreateSavedSearch: (name: string, query: string) => Promise<void>;
   onDeleteSavedSearch: (id: string) => Promise<void>;
@@ -174,13 +247,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   highlightedSidebarKey,
   sidebarFilterMode,
   onChangeSidebarFilterMode,
+  sidebarSortMode,
+  onChangeSidebarSortMode,
+  onMarkStreamRead,
   onSelectStream,
   onToggleFolderCollapse,
   onCreateFolder,
-  onDeleteFolder,
   onReorderFolders,
   onReorderSubscriptions,
-  onDeleteSubscription,
   onDeleteTag,
   onCreateSavedSearch,
   onDeleteSavedSearch,
@@ -460,17 +534,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const activeFeedId = activeStream.type === 'feed' ? activeStream.id : null;
   const activeFolderId = activeStream.type === 'folder' ? activeStream.id : null;
 
-  const visibleFolders = sidebar.folders.filter((folder) => {
+  const filteredFolders = sidebar.folders.filter((folder) => {
     if (!onlyUnread) return true;
     if (folder.unreadCount > 0 || folder.id === activeFolderId) return true;
     return sidebar.subscriptions.some(
       (s) => s.folderId === folder.id && s.feedId === activeFeedId
     );
   });
+  const visibleFolders = dragItem
+    ? filteredFolders
+    : sortSidebarFolders(filteredFolders, sidebarSortMode);
 
-  const ungroupedSubs = sidebar.subscriptions.filter(
+  const filteredUngroupedSubs = sidebar.subscriptions.filter(
     (s) => !s.folderId && (!onlyUnread || s.unreadCount > 0 || s.feedId === activeFeedId)
   );
+  const ungroupedSubs = dragItem
+    ? filteredUngroupedSubs
+    : sortSidebarSubscriptions(filteredUngroupedSubs, sidebarSortMode);
 
   const renderFeedRow = (sub: Subscription, compact: boolean) => {
     const sKey = `feed:${sub.feedId}`;
@@ -535,29 +615,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {sub.title}
             </span>
           </button>
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (confirm(`Unsubscribe from "${sub.title}"?`)) {
-                  void onDeleteSubscription(sub.id);
-                }
-              }}
-              title="Unsubscribe"
-              className="hidden group-hover:inline-flex p-1 rounded hover:text-[var(--danger)] cursor-pointer"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-            {sub.unreadCount > 0 && (
-              <span
-                className={`${compact ? 'text-[11px]' : 'text-xs'} font-semibold tabular-nums`}
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {sub.unreadCount}
-              </span>
-            )}
-          </div>
+          <UnreadMarkReadBadge
+            count={sub.unreadCount}
+            label={sub.title}
+            compact={compact}
+            onMarkRead={() => onMarkStreamRead({ type: 'feed', id: sub.feedId }, sub.title)}
+          />
         </div>
         {showLineAfter && <DropLine />}
       </div>
@@ -590,29 +653,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className="font-semibold text-sm tracking-tight">Wellspring</span>
         </button>
 
-        <div className="flex items-center gap-1">
+        {isMobileDrawer && onCloseMobileDrawer && (
           <button
             type="button"
-            onClick={onOpenAddFeed}
-            title="Add feed or import OPML (a)"
-            className="touch-action-btn px-2.5 py-1.5 md:px-2 md:py-1 rounded-md text-xs font-medium text-white inline-flex items-center gap-1 cursor-pointer"
-            style={{ backgroundColor: 'var(--accent)' }}
+            onClick={onCloseMobileDrawer}
+            title="Close menu"
+            className="touch-icon-btn p-2 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+            style={{ color: 'var(--text-secondary)' }}
           >
-            <Plus className="w-[18px] h-[18px] md:w-4 md:h-4" />
-            <span>Add</span>
+            <X className="w-5 h-5" />
           </button>
-          {isMobileDrawer && onCloseMobileDrawer && (
-            <button
-              type="button"
-              onClick={onCloseMobileDrawer}
-              title="Close menu"
-              className="touch-icon-btn p-2 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer ml-0.5"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {/* Scrollable tree */}
@@ -631,22 +682,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onSelectStream({ type: 'all' })}
+          <div
             style={rowStyle('all')}
-            className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between gap-1 text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)]"
           >
-            <span className="flex items-center gap-2">
-              <Inbox className="w-[18px] h-[18px] md:w-4 md:h-4 opacity-75" />
-              All Articles
-            </span>
-            {sidebar.counts.allUnread > 0 && (
-              <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                {sidebar.counts.allUnread}
-              </span>
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={() => onSelectStream({ type: 'all' })}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <Inbox className="w-[18px] h-[18px] md:w-4 md:h-4 opacity-75 shrink-0" />
+              <span className="truncate">All Articles</span>
+            </button>
+            <UnreadMarkReadBadge
+              count={sidebar.counts.allUnread}
+              label="All Articles"
+              onMarkRead={() => onMarkStreamRead({ type: 'all' }, 'All Articles')}
+            />
+          </div>
 
           <button
             type="button"
@@ -690,55 +743,93 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
                 Feeds
               </span>
-              {sidebar.counts.allUnread > 0 && (
-                <span
-                  className="px-1.5 py-0.2 rounded text-[11px] font-semibold tabular-nums"
-                  style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
-                >
-                  {sidebar.counts.allUnread}
-                </span>
-              )}
+              <UnreadMarkReadBadge
+                count={sidebar.counts.allUnread}
+                label="All Articles"
+                pill
+                onMarkRead={() => onMarkStreamRead({ type: 'all' }, 'All Articles')}
+              />
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
-              <div
-                className="flex items-center p-0.5 rounded border text-[11px]"
-                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border)' }}
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenAddFeed}
+                title="Add feed or import OPML (a)"
+                aria-label="Add feed"
+                className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{ color: 'var(--accent)' }}
               >
-                <button
-                  type="button"
-                  onClick={() => onChangeSidebarFilterMode('unread')}
-                  className="px-2 py-1.5 md:px-1.5 md:py-0.5 rounded font-medium leading-none cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: sidebarFilterMode === 'unread' ? 'var(--accent-subtle)' : 'transparent',
-                    color: sidebarFilterMode === 'unread' ? 'var(--accent)' : 'var(--text-muted)',
-                  }}
-                >
-                  Unread
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeSidebarFilterMode('all')}
-                  className="px-2 py-1.5 md:px-1.5 md:py-0.5 rounded font-medium leading-none cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: sidebarFilterMode === 'all' ? 'var(--accent-subtle)' : 'transparent',
-                    color: sidebarFilterMode === 'all' ? 'var(--accent)' : 'var(--text-muted)',
-                  }}
-                >
-                  All
-                </button>
-              </div>
-
+                <Plus className="w-[18px] h-[18px] md:w-4 md:h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => setAddingFolder((v) => !v)}
                 title="New folder"
+                aria-label="New folder"
                 className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
               >
                 <FolderPlus className="w-[18px] h-[18px] md:w-4 md:h-4" />
               </button>
             </div>
+          </div>
+
+          <div className="px-2 mb-2 flex items-center gap-1.5">
+            <div
+              className="flex-1 grid grid-cols-2 p-0.5 rounded-md border text-xs md:text-[11px]"
+              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border)' }}
+            >
+              <button
+                type="button"
+                onClick={() => onChangeSidebarFilterMode('unread')}
+                className="min-h-9 md:min-h-0 py-1.5 md:py-1 rounded font-medium leading-none cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: sidebarFilterMode === 'unread' ? 'var(--accent-subtle)' : 'transparent',
+                  color: sidebarFilterMode === 'unread' ? 'var(--accent)' : 'var(--text-muted)',
+                }}
+              >
+                Unread
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeSidebarFilterMode('all')}
+                className="min-h-9 md:min-h-0 py-1.5 md:py-1 rounded font-medium leading-none cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: sidebarFilterMode === 'all' ? 'var(--accent-subtle)' : 'transparent',
+                  color: sidebarFilterMode === 'all' ? 'var(--accent)' : 'var(--text-muted)',
+                }}
+              >
+                All
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onChangeSidebarSortMode(sidebarSortMode === 'alpha' ? 'unread' : 'alpha')}
+              title={
+                sidebarSortMode === 'alpha'
+                  ? 'Sorted A–Z (click to sort by unread count)'
+                  : 'Sorted by unread count (click to sort A–Z)'
+              }
+              aria-label={
+                sidebarSortMode === 'alpha'
+                  ? 'Sort feeds by unread count'
+                  : 'Sort feeds A to Z'
+              }
+              className="touch-icon-btn min-h-10 min-w-10 md:min-h-0 md:min-w-0 px-2 py-1.5 md:px-1.5 md:py-1 rounded-md border hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 transition-colors"
+              style={{
+                backgroundColor: sidebarSortMode === 'unread' ? 'var(--accent-subtle)' : 'var(--bg-canvas)',
+                borderColor: sidebarSortMode === 'unread' ? 'var(--accent)' : 'var(--border)',
+                color: sidebarSortMode === 'unread' ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+            >
+              {sidebarSortMode === 'alpha' ? (
+                <ArrowDownAZ className="w-[18px] h-[18px] md:w-3.5 md:h-3.5" />
+              ) : (
+                <ArrowDownWideNarrow className="w-[18px] h-[18px] md:w-3.5 md:h-3.5" />
+              )}
+            </button>
           </div>
 
           {addingFolder && (
@@ -764,11 +855,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="space-y-0.5">
             {visibleFolders.map((folder) => {
-              const folderSubs = sidebar.subscriptions.filter(
+              const filteredFolderSubs = sidebar.subscriptions.filter(
                 (s) =>
                   s.folderId === folder.id &&
                   (!onlyUnread || s.unreadCount > 0 || s.feedId === activeFeedId)
               );
+              const folderSubs = dragItem
+                ? filteredFolderSubs
+                : sortSidebarSubscriptions(filteredFolderSubs, sidebarSortMode);
               const fKey = `folder:${folder.id}`;
               const isDraggingFolder = dragItem?.kind === 'folder' && dragItem.id === folder.id;
               const isFolderDropInto =
@@ -842,26 +936,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (confirm(`Delete folder "${folder.name}"? Feeds inside will stay subscribed.`)) {
-                              void onDeleteFolder(folder.id);
-                            }
-                          }}
-                          title="Delete folder"
-                          className="hidden group-hover:inline-flex p-1 rounded hover:text-[var(--danger)] cursor-pointer"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                        {folder.unreadCount > 0 && (
-                          <span className="text-xs font-semibold tabular-nums pr-1" style={{ color: 'var(--text-muted)' }}>
-                            {folder.unreadCount}
-                          </span>
-                        )}
-                      </div>
+                      <UnreadMarkReadBadge
+                        count={folder.unreadCount}
+                        label={folder.name}
+                        onMarkRead={() => onMarkStreamRead({ type: 'folder', id: folder.id }, folder.name)}
+                      />
                     </div>
 
                     <div className="accordion-grid" data-open={!folder.collapsed}>
@@ -1049,11 +1128,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
-                        {ss.unreadCount > 0 && (
-                          <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                            {ss.unreadCount}
-                          </span>
-                        )}
+                        <UnreadMarkReadBadge
+                          count={ss.unreadCount}
+                          label={ss.name}
+                          onMarkRead={() => onMarkStreamRead({ type: 'saved_search', id: ss.id }, ss.name)}
+                        />
                       </div>
                     </div>
                   );
