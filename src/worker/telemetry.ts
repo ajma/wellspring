@@ -6,7 +6,7 @@ export const VALID_TELEMETRY_EVENTS = new Set<TelemetryEventType>([
   'outbound_click',
   'article_star',
   'article_read_later',
-  'article_mobilize',
+  'article_extract',
   'feed_subscribe',
 ]);
 
@@ -113,7 +113,7 @@ export interface ArticlePopularityInput {
   outboundClicks: number;
   stars: number;
   readLaters: number;
-  mobilizes: number;
+  extractions: number;
   totalReadMs: number;
   publishedAt: number;
   now?: number;
@@ -131,7 +131,7 @@ export function computeArticlePopularityScore(input: ArticlePopularityInput): nu
   const clicks = Math.max(0, input.outboundClicks);
   const stars = Math.max(0, input.stars);
   const readLaters = Math.max(0, input.readLaters);
-  const mobilizes = Math.max(0, input.mobilizes);
+  const extractions = Math.max(0, input.extractions);
 
   const rawReadSec = Math.max(0, input.totalReadMs) / 1000;
   const maxAllowedReadSec = Math.max(1, readers) * MAX_EFFECTIVE_READ_SEC_PER_READER;
@@ -147,7 +147,7 @@ export function computeArticlePopularityScore(input: ArticlePopularityInput): nu
     clicks * 2.5 +
     stars * 3.5 +
     readLaters * 2.0 +
-    mobilizes * 1.2 +
+    extractions * 1.2 +
     dwellSignal * 2.5;
 
   if (rawEngagement <= 0) return 0;

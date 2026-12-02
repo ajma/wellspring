@@ -13,7 +13,7 @@ export interface KeyboardShortcutHandlers {
   onSpaceScrollOrNext: (reverse: boolean) => void;
   onToggleOpenArticle: () => void;
   onOpenOriginal: (background: boolean) => void;
-  onMobilizeArticle: () => void;
+  onExtractArticle: () => void;
   onEscape: () => void;
 
   // Mark, Star & Tag
@@ -275,7 +275,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers): void {
         case 'w':
           e.preventDefault();
           if (e.repeat) return;
-          h.onMobilizeArticle();
+          h.onExtractArticle();
           return;
         case 'm':
           e.preventDefault();

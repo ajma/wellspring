@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { AppContext } from '../env';
 import { requireAuth } from '../auth';
-import { fetchAndMobilizeUrl } from '../mobilizer';
+import { fetchAndExtractArticle } from '../article-extractor';
 import { buildFtsQuery } from '../search';
 import {
   MARK_UNREAD_MAX_AGE_MS,
@@ -10,9 +10,9 @@ import {
   type Article,
 } from '../../shared/types';
 import {
-  checkDailyMobilizationLimit,
+  checkDailyExtractionLimit,
   planLimitResponse,
-  recordDailyMobilization,
+  recordDailyExtraction,
 } from '../plan-guard';
 
 export const articleRoutes = new Hono<AppContext>();
@@ -813,11 +813,11 @@ articleRoutes.post('/:id/tags', async (c) => {
   return c.json({ tags: tags ?? [] });
 });
 
-articleRoutes.post('/:id/mobilize', async (c) => {
+articleRoutes.post('/:id/extract', async (c) => {
   const user = c.get('user');
   const articleId = c.req.param('id');
 
-  const quota = await checkDailyMobilizationLimit(c.env.DB, user);
+  const quota = await checkDailyExtractionLimit(c.env.DB, user);
   if (quota.violation) {
     return planLimitResponse(c, quota.violation);
   }
@@ -830,26 +830,26 @@ articleRoutes.post('/:id/mobilize', async (c) => {
 
   const force = c.req.query('force') === '1';
   if (row.full_content_html && !force) {
-    const usedToday = quota.limit !== null ? await recordDailyMobilization(c.env.DB, user.id) : 0;
+    const usedToday = quota.limit !== null ? await recordDailyExtraction(c.env.DB, user.id) : 0;
     return c.json({
       fullContentHtml: row.full_content_html,
       cached: true,
-      mobilizationsToday: usedToday,
-      maxMobilizationsPerDay: quota.limit,
+      extractionsToday: usedToday,
+      maxExtractionsPerDay: quota.limit,
     });
   }
 
   try {
-    const extracted = await fetchAndMobilizeUrl(row.url);
+    const extracted = await fetchAndExtractArticle(row.url);
     await c.env.DB.prepare('UPDATE articles SET full_content_html = ? WHERE id = ?')
       .bind(extracted, articleId)
       .run();
-    const usedToday = quota.limit !== null ? await recordDailyMobilization(c.env.DB, user.id) : 0;
+    const usedToday = quota.limit !== null ? await recordDailyExtraction(c.env.DB, user.id) : 0;
     return c.json({
       fullContentHtml: extracted,
       cached: false,
-      mobilizationsToday: usedToday,
-      maxMobilizationsPerDay: quota.limit,
+      extractionsToday: usedToday,
+      maxExtractionsPerDay: quota.limit,
     });
   } catch (err) {
     return c.json(

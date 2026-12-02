@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { extractReadableArticle } from '../src/worker/mobilizer';
+import { extractReadableArticle } from '../src/worker/article-extractor';
 
-describe('Full-text article mobilizer (Readability + LinkeDOM)', () => {
+describe('Full-text article extractor (Readability + LinkeDOM)', () => {
   it('extracts main <article> text, resolves relative URLs, and strips nav/scripts', () => {
     const html = `<!doctype html>
     <html>
@@ -71,7 +71,7 @@ describe('Full-text article mobilizer (Readability + LinkeDOM)', () => {
       <body>
         <article>
           <p>Modern news publishers frequently defer images using data-src attributes and transparent data URI placeholders to speed up initial rendering.</p>
-          <p>Our mobilizer promotes lazy attributes before Readability runs so figures remain visible when reading inside Wellspring.</p>
+          <p>Our article extractor promotes lazy attributes before Readability runs so figures remain visible when reading inside Wellspring.</p>
           <figure>
             <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/media/photo.jpg" onclick="steal()" alt="Photo" />
             <figcaption>Figure 1: Lazy-loaded diagram</figcaption>

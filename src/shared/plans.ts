@@ -11,7 +11,7 @@ export interface PlanLimits {
   allowRegexRules: boolean;
   allowSavedSearches: boolean;
   allowFeverApi: boolean;
-  maxMobilizationsPerDay: number | null; // null = unlimited
+  maxExtractionsPerDay: number | null; // null = unlimited
   archiveWindowDays: number | null; // null = permanent
   retainSavedAfterUnsubscribe: boolean;
   cronPollIntervalMs: number;
@@ -22,7 +22,7 @@ export interface PlanUsage {
   folders: number;
   tags: number;
   rules: number;
-  mobilizationsToday: number;
+  extractionsToday: number;
 }
 
 export type PlanLimitType =
@@ -33,7 +33,7 @@ export type PlanLimitType =
   | 'regex_rules'
   | 'saved_searches'
   | 'fever_api'
-  | 'mobilizations_daily';
+  | 'extractions_daily';
 
 export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
   free: {
@@ -46,7 +46,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     allowRegexRules: false,
     allowSavedSearches: false,
     allowFeverApi: false,
-    maxMobilizationsPerDay: 10,
+    maxExtractionsPerDay: 10,
     archiveWindowDays: 30,
     retainSavedAfterUnsubscribe: false,
     cronPollIntervalMs: 30 * 60 * 1000, // 30 minutes
@@ -61,7 +61,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     allowRegexRules: true,
     allowSavedSearches: false,
     allowFeverApi: true,
-    maxMobilizationsPerDay: null,
+    maxExtractionsPerDay: null,
     archiveWindowDays: 365,
     retainSavedAfterUnsubscribe: true,
     cronPollIntervalMs: 15 * 60 * 1000, // 15 minutes
@@ -76,7 +76,7 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     allowRegexRules: true,
     allowSavedSearches: true,
     allowFeverApi: true,
-    maxMobilizationsPerDay: null,
+    maxExtractionsPerDay: null,
     archiveWindowDays: null, // permanent
     retainSavedAfterUnsubscribe: true,
     cronPollIntervalMs: 5 * 60 * 1000, // 5 minutes

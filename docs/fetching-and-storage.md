@@ -91,7 +91,7 @@ These invariants MUST be preserved across all routes and migrations:
 
 1. **No destructive pruning:** Never add background jobs that delete old articles or orphan feeds. Archive retention (30d Free / 365d Plus / permanent Pro) is enforced non-destructively at read time via `getArchiveCutoffMs(plan)`.
 2. **Full-text search sync:** `articles_fts` (SQLite FTS5) is kept in sync automatically via `AFTER INSERT / UPDATE / DELETE` triggers in `migrations/0001_initial.sql`.
-3. **Full-text extraction cache:** On-demand Readability extraction (`src/worker/mobilizer.ts`) caches sanitized HTML in `articles.full_content_html` (shared across all subscribers of that article).
+3. **Full-text extraction cache:** On-demand Readability extraction (`src/worker/article-extractor.ts`) caches sanitized HTML in `articles.full_content_html` (shared across all subscribers of that article).
 4. **O(1) Mark All Read watermark:** `subscriptions.marked_all_read_at` marks all articles with `published_at <= marked_all_read_at` as read without writing thousands of `user_articles` rows.
    - `EFFECTIVE_IS_READ_SQL` (`src/worker/routes/articles.ts`) gives explicit `user_articles.is_read` precedence over the watermark.
    - **Critical rule:** Any code inserting or upserting a `user_articles` row (e.g. starring, read-later, muting) MUST preserve the article's effective read state relative to `marked_all_read_at` rather than defaulting `is_read` to `0`.

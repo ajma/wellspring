@@ -4,7 +4,7 @@ export type TelemetryEventType =
   | 'outbound_click'
   | 'article_star'
   | 'article_read_later'
-  | 'article_mobilize'
+  | 'article_extract'
   | 'feed_subscribe';
 
 export type TelemetrySurface =

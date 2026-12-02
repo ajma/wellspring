@@ -167,7 +167,7 @@ function createStatefulMockDb(opts: {
           }
 
           // Sidebar subscriptions
-          if (sql.includes('s.always_mobilize') && sql.includes('FROM subscriptions s')) {
+          if (sql.includes('s.always_extract') && sql.includes('FROM subscriptions s')) {
             const rows = [...subs]
               .map((fId) => feedsById.get(fId))
               .filter((f): f is StatefulFeed => Boolean(f))
@@ -178,7 +178,7 @@ function createStatefulMockDb(opts: {
                 custom_title: null,
                 view_mode: null,
                 sort_order: 0,
-                always_mobilize: 0,
+                always_extract: 0,
                 feed_title: f.title,
                 url: f.url,
                 site_url: f.site_url,

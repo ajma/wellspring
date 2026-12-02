@@ -750,7 +750,7 @@ export async function runCronMaintenance(db: D1Database): Promise<void> {
   await db.batch([
     // Prune expired auth sessions
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
-    // Prune stale daily mobilization usage counters older than 7 days
+    // Prune stale daily extraction usage counters older than 7 days
     db.prepare('DELETE FROM user_daily_usage WHERE usage_date < ?').bind(usageRetentionDate),
   ]);
 }

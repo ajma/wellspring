@@ -32,7 +32,7 @@ function flushWithTransport(events: TelemetryEventInput[], preferBeacon: boolean
 
 /**
  * Tracks article opens, active reading dwell time (paused when tab is hidden
- * or user is idle), outbound clicks, stars, read-later saves, mobilizes, and subscribes.
+ * or user is idle), outbound clicks, stars, read-later saves, article extractions, and subscribes.
  * Batches events and flushes reliably via sendBeacon / keepalive.
  */
 export function useReadingTelemetry(
@@ -262,9 +262,9 @@ export function useReadingTelemetry(
     [enqueue]
   );
 
-  const trackMobilize = useCallback(
+  const trackExtract = useCallback(
     (articleId: string, feedId: string) => {
-      enqueue({ eventType: 'article_mobilize', articleId, feedId });
+      enqueue({ eventType: 'article_extract', articleId, feedId });
     },
     [enqueue]
   );
@@ -282,7 +282,7 @@ export function useReadingTelemetry(
     trackArticleOpen,
     trackStar,
     trackReadLater,
-    trackMobilize,
+    trackExtract,
     trackSubscribe,
   };
 }

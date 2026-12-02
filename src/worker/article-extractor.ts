@@ -64,7 +64,7 @@ function extractFallbackDomHtml(document: Document): string {
 }
 
 /**
- * Workers-native full-text article extractor ("Mobilizer" / 'W' shortcut).
+ * Workers-native full-text article extractor ('w' shortcut).
  * Parses the page DOM with LinkeDOM and extracts the primary article using
  * Mozilla Readability (the same engine behind Firefox Reader View), then
  * sanitizes and resolves URLs.
@@ -100,7 +100,7 @@ export function extractReadableArticle(rawHtml: string, pageUrl: string): string
   return sanitizeHtml(extractedHtml, pageUrl);
 }
 
-export async function fetchAndMobilizeUrl(url: string): Promise<string> {
+export async function fetchAndExtractArticle(url: string): Promise<string> {
   const res = await fetch(url, {
     headers: {
       'User-Agent':

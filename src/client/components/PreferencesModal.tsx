@@ -225,7 +225,7 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                 {renderMeter('Folders', usage.folders, limits.maxFolders)}
                 {renderMeter('Tags', usage.tags, limits.maxTags)}
                 {renderMeter('Rules', usage.rules, limits.maxRules)}
-                {renderMeter('Full-text loads today', usage.mobilizationsToday, limits.maxMobilizationsPerDay)}
+                {renderMeter('Full-text loads today', usage.extractionsToday, limits.maxExtractionsPerDay)}
               </div>
             )}
 

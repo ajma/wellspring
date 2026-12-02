@@ -14,12 +14,12 @@ import { canMarkArticleUnread, type Article } from '../../shared/types';
 
 interface ArticleActionsBarProps {
   article: Article;
-  showMobilized: boolean;
-  mobilizing: boolean;
+  showExtracted: boolean;
+  extracting: boolean;
   onToggleRead: () => void;
   onToggleStar: () => void;
   onToggleReadLater: () => void;
-  onToggleMobilize: () => void;
+  onToggleExtract: () => void;
   onOpenTags: () => void;
   onOpenOriginal: () => void;
   onMarkAboveRead?: () => void;
@@ -28,12 +28,12 @@ interface ArticleActionsBarProps {
 
 export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
   article,
-  showMobilized,
-  mobilizing,
+  showExtracted,
+  extracting,
   onToggleRead,
   onToggleStar,
   onToggleReadLater,
-  onToggleMobilize,
+  onToggleExtract,
   onOpenTags,
   onOpenOriginal,
   onMarkAboveRead,
@@ -92,14 +92,14 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
 
       <button
         type="button"
-        onClick={onToggleMobilize}
-        disabled={mobilizing}
-        title={showMobilized ? 'Show RSS summary (w)' : 'Load full text (w)'}
+        onClick={onToggleExtract}
+        disabled={extracting}
+        title={showExtracted ? 'Show RSS summary (w)' : 'Load full text (w)'}
         className={btnClass}
-        style={{ color: showMobilized ? 'var(--accent)' : 'var(--text-secondary)' }}
+        style={{ color: showExtracted ? 'var(--accent)' : 'var(--text-secondary)' }}
       >
         <FileText className={iconClass} />
-        <span>{mobilizing ? 'Loading…' : 'Full text'}</span>
+        <span>{extracting ? 'Loading…' : 'Full text'}</span>
       </button>
 
       <button

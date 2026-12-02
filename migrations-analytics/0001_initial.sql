@@ -1,7 +1,7 @@
 -- Wellspring Analytics & Telemetry D1 Schema (dedicated database: wellspring-analytics)
 -- Isolated from core reading DB to keep write-heavy engagement telemetry fast and independent.
 
--- Raw engagement event stream (opens, active read time, outbound clicks, stars, read-later, mobilizes, subscribes)
+-- Raw engagement event stream (opens, active read time, outbound clicks, stars, read-later, extractions, subscribes)
 CREATE TABLE IF NOT EXISTS telemetry_events (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS article_engagement_daily (
   outbound_clicks INTEGER NOT NULL DEFAULT 0,
   stars INTEGER NOT NULL DEFAULT 0,
   read_laters INTEGER NOT NULL DEFAULT 0,
-  mobilizes INTEGER NOT NULL DEFAULT 0,
+  extractions INTEGER NOT NULL DEFAULT 0,
   total_read_ms INTEGER NOT NULL DEFAULT 0,
   read_sessions INTEGER NOT NULL DEFAULT 0,
   last_event_at INTEGER NOT NULL,

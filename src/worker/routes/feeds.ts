@@ -114,7 +114,7 @@ export async function getSidebarSnapshot(
     db
       .prepare(
         `SELECT
-           s.id, s.feed_id, s.folder_id, s.custom_title, s.view_mode, s.sort_order, s.always_mobilize,
+           s.id, s.feed_id, s.folder_id, s.custom_title, s.view_mode, s.sort_order, s.always_extract,
            f.title AS feed_title, f.url, f.site_url, f.description, f.icon_url,
            f.last_fetched_at, f.last_error
          FROM subscriptions s
@@ -130,7 +130,7 @@ export async function getSidebarSnapshot(
         custom_title: string | null;
         view_mode: string | null;
         sort_order: number;
-        always_mobilize: number;
+        always_extract: number;
         feed_title: string;
         url: string;
         site_url: string | null;
@@ -209,7 +209,7 @@ export async function getSidebarSnapshot(
       iconUrl: r.icon_url,
       viewMode: (r.view_mode as ViewMode | null) || null,
       sortOrder: Number(r.sort_order || 0),
-      alwaysMobilize: Boolean(r.always_mobilize),
+      alwaysExtract: Boolean(r.always_extract),
       lastFetchedAt: r.last_fetched_at,
       lastError: r.last_error,
       unreadCount,
@@ -637,7 +637,7 @@ feedRoutes.patch('/subscriptions/:id', async (c) => {
       customTitle?: string | null;
       folderId?: string | null;
       viewMode?: ViewMode | null;
-      alwaysMobilize?: boolean;
+      alwaysExtract?: boolean;
     }>()
     .catch(
       () =>
@@ -645,7 +645,7 @@ feedRoutes.patch('/subscriptions/:id', async (c) => {
           customTitle?: string | null;
           folderId?: string | null;
           viewMode?: ViewMode | null;
-          alwaysMobilize?: boolean;
+          alwaysExtract?: boolean;
         })
     );
 
@@ -669,9 +669,9 @@ feedRoutes.patch('/subscriptions/:id', async (c) => {
     sets.push('view_mode = ?');
     binds.push(body.viewMode || null);
   }
-  if (typeof body.alwaysMobilize === 'boolean') {
-    sets.push('always_mobilize = ?');
-    binds.push(body.alwaysMobilize ? 1 : 0);
+  if (typeof body.alwaysExtract === 'boolean') {
+    sets.push('always_extract = ?');
+    binds.push(body.alwaysExtract ? 1 : 0);
   }
 
   if (sets.length > 0) {

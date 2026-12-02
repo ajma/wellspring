@@ -75,7 +75,7 @@ describe('Telemetry sanitization & scoring', () => {
       outboundClicks: 4,
       stars: 2,
       readLaters: 1,
-      mobilizes: 3,
+      extractions: 3,
       totalReadMs: 10 * 90_000, // 90s avg read
       publishedAt: now - 3 * 3_600_000,
       now,
@@ -87,7 +87,7 @@ describe('Telemetry sanitization & scoring', () => {
       outboundClicks: 0,
       stars: 0,
       readLaters: 0,
-      mobilizes: 0,
+      extractions: 0,
       totalReadMs: 10 * 3_000, // 3s skim
       publishedAt: now - 3 * 3_600_000,
       now,
@@ -99,7 +99,7 @@ describe('Telemetry sanitization & scoring', () => {
       outboundClicks: 4,
       stars: 2,
       readLaters: 1,
-      mobilizes: 3,
+      extractions: 3,
       totalReadMs: 10 * 90_000,
       publishedAt: now - 10 * 86_400_000, // 10 days old
       now,
@@ -117,7 +117,7 @@ describe('Telemetry sanitization & scoring', () => {
       outboundClicks: 0,
       stars: 0,
       readLaters: 0,
-      mobilizes: 0,
+      extractions: 0,
       totalReadMs: 3_600_000, // 1h
       publishedAt: now - 3_600_000,
       now,
@@ -128,7 +128,7 @@ describe('Telemetry sanitization & scoring', () => {
       outboundClicks: 0,
       stars: 0,
       readLaters: 0,
-      mobilizes: 0,
+      extractions: 0,
       totalReadMs: 36_000_000, // 10h
       publishedAt: now - 3_600_000,
       now,

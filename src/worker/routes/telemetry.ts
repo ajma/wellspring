@@ -148,7 +148,7 @@ export async function recordTelemetryEvents(
     const isOutbound = ev.eventType === 'outbound_click' ? 1 : 0;
     const isStar = ev.eventType === 'article_star' ? 1 : 0;
     const isReadLater = ev.eventType === 'article_read_later' ? 1 : 0;
-    const isMobilize = ev.eventType === 'article_mobilize' ? 1 : 0;
+    const isExtract = ev.eventType === 'article_extract' ? 1 : 0;
     const isSubscribe = ev.eventType === 'feed_subscribe' ? 1 : 0;
     const readMs = ev.eventType === 'article_read_time' ? ev.durationMs : 0;
     const readSession = ev.eventType === 'article_read_time' ? 1 : 0;
@@ -180,14 +180,14 @@ export async function recordTelemetryEvents(
         analyticsDb
           .prepare(
             `INSERT INTO article_engagement_daily
-               (article_id, feed_id, day, opens, outbound_clicks, stars, read_laters, mobilizes, total_read_ms, read_sessions, last_event_at)
+               (article_id, feed_id, day, opens, outbound_clicks, stars, read_laters, extractions, total_read_ms, read_sessions, last_event_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(article_id, day) DO UPDATE SET
                opens = opens + excluded.opens,
                outbound_clicks = outbound_clicks + excluded.outbound_clicks,
                stars = stars + excluded.stars,
                read_laters = read_laters + excluded.read_laters,
-               mobilizes = mobilizes + excluded.mobilizes,
+               extractions = extractions + excluded.extractions,
                total_read_ms = total_read_ms + excluded.total_read_ms,
                read_sessions = read_sessions + excluded.read_sessions,
                last_event_at = MAX(last_event_at, excluded.last_event_at)`
@@ -200,7 +200,7 @@ export async function recordTelemetryEvents(
             isOutbound,
             isStar,
             isReadLater,
-            isMobilize,
+            isExtract,
             readMs,
             readSession,
             now
@@ -331,7 +331,7 @@ discoverRoutes.get('/popular', async (c) => {
     outbound_clicks: number;
     stars: number;
     read_laters: number;
-    mobilizes: number;
+    extractions: number;
     total_read_ms: number;
     last_event_at: number;
   }
@@ -345,7 +345,7 @@ discoverRoutes.get('/popular', async (c) => {
            SUM(outbound_clicks) AS outbound_clicks,
            SUM(stars) AS stars,
            SUM(read_laters) AS read_laters,
-           SUM(mobilizes) AS mobilizes,
+           SUM(extractions) AS extractions,
            SUM(total_read_ms) AS total_read_ms,
            MAX(last_event_at) AS last_event_at
          FROM article_engagement_daily
@@ -432,7 +432,7 @@ discoverRoutes.get('/popular', async (c) => {
       outboundClicks: row.outbound_clicks,
       stars: row.stars,
       readLaters: row.read_laters,
-      mobilizes: row.mobilizes,
+      extractions: row.extractions,
       totalReadMs: row.total_read_ms,
       publishedAt: meta.published_at,
       now,

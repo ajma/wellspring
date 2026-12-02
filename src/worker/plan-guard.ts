@@ -39,9 +39,9 @@ export async function getUserPlanUsage(db: D1Database, userId: string, now = Dat
          (SELECT COUNT(*) FROM tags WHERE user_id = ?) AS tags,
          (SELECT COUNT(*) FROM rules WHERE user_id = ?) AS rules,
          COALESCE(
-           (SELECT mobilizations_count FROM user_daily_usage WHERE user_id = ? AND usage_date = ?),
+           (SELECT extractions_count FROM user_daily_usage WHERE user_id = ? AND usage_date = ?),
            0
-         ) AS mobilizations_today`
+         ) AS extractions_today`
     )
     .bind(userId, userId, userId, userId, userId, todayKey)
     .first<{
@@ -49,7 +49,7 @@ export async function getUserPlanUsage(db: D1Database, userId: string, now = Dat
       folders: number;
       tags: number;
       rules: number;
-      mobilizations_today: number;
+      extractions_today: number;
     }>();
 
   return {
@@ -57,7 +57,7 @@ export async function getUserPlanUsage(db: D1Database, userId: string, now = Dat
     folders: Number(row?.folders || 0),
     tags: Number(row?.tags || 0),
     rules: Number(row?.rules || 0),
-    mobilizationsToday: Number(row?.mobilizations_today || 0),
+    extractionsToday: Number(row?.extractions_today || 0),
   };
 }
 
@@ -190,36 +190,36 @@ export function checkFeverApiPermission(user: User): PlanLimitViolation | null {
   };
 }
 
-export async function checkDailyMobilizationLimit(
+export async function checkDailyExtractionLimit(
   db: D1Database,
   user: User,
   now = Date.now()
 ): Promise<{ violation: PlanLimitViolation | null; usedToday: number; limit: number | null }> {
   const limits = getPlanLimits(user.plan);
-  if (limits.maxMobilizationsPerDay === null) {
+  if (limits.maxExtractionsPerDay === null) {
     return { violation: null, usedToday: 0, limit: null };
   }
   const todayKey = getUtcDateKey(now);
   const row = await db
-    .prepare('SELECT mobilizations_count FROM user_daily_usage WHERE user_id = ? AND usage_date = ?')
+    .prepare('SELECT extractions_count FROM user_daily_usage WHERE user_id = ? AND usage_date = ?')
     .bind(user.id, todayKey)
-    .first<{ mobilizations_count: number }>();
-  const usedToday = Number(row?.mobilizations_count || 0);
-  if (usedToday >= limits.maxMobilizationsPerDay) {
+    .first<{ extractions_count: number }>();
+  const usedToday = Number(row?.extractions_count || 0);
+  if (usedToday >= limits.maxExtractionsPerDay) {
     return {
       violation: {
-        message: `You've reached your ${limits.name} plan limit of ${limits.maxMobilizationsPerDay} full-text loads today. Upgrade to Plus for unlimited full-text reading.`,
-        limitType: 'mobilizations_daily',
+        message: `You've reached your ${limits.name} plan limit of ${limits.maxExtractionsPerDay} full-text loads today. Upgrade to Plus for unlimited full-text reading.`,
+        limitType: 'extractions_daily',
         requiredPlan: 'plus',
       },
       usedToday,
-      limit: limits.maxMobilizationsPerDay,
+      limit: limits.maxExtractionsPerDay,
     };
   }
-  return { violation: null, usedToday, limit: limits.maxMobilizationsPerDay };
+  return { violation: null, usedToday, limit: limits.maxExtractionsPerDay };
 }
 
-export async function recordDailyMobilization(
+export async function recordDailyExtraction(
   db: D1Database,
   userId: string,
   now = Date.now()
@@ -227,17 +227,17 @@ export async function recordDailyMobilization(
   const todayKey = getUtcDateKey(now);
   await db
     .prepare(
-      `INSERT INTO user_daily_usage (user_id, usage_date, mobilizations_count)
+      `INSERT INTO user_daily_usage (user_id, usage_date, extractions_count)
        VALUES (?, ?, 1)
        ON CONFLICT(user_id, usage_date) DO UPDATE SET
-         mobilizations_count = mobilizations_count + 1`
+         extractions_count = extractions_count + 1`
     )
     .bind(userId, todayKey)
     .run();
 
   const row = await db
-    .prepare('SELECT mobilizations_count FROM user_daily_usage WHERE user_id = ? AND usage_date = ?')
+    .prepare('SELECT extractions_count FROM user_daily_usage WHERE user_id = ? AND usage_date = ?')
     .bind(userId, todayKey)
-    .first<{ mobilizations_count: number }>();
-  return Number(row?.mobilizations_count || 1);
+    .first<{ extractions_count: number }>();
+  return Number(row?.extractions_count || 1);
 }

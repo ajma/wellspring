@@ -32,7 +32,7 @@ describe('plan tiers & entitlements', () => {
     expect(PLAN_LIMITS.free.maxTags).toBe(5);
     expect(PLAN_LIMITS.free.maxRules).toBe(1);
     expect(PLAN_LIMITS.free.allowRegexRules).toBe(false);
-    expect(PLAN_LIMITS.free.maxMobilizationsPerDay).toBe(10);
+    expect(PLAN_LIMITS.free.maxExtractionsPerDay).toBe(10);
     expect(PLAN_LIMITS.free.archiveWindowDays).toBe(30);
     expect(PLAN_LIMITS.free.retainSavedAfterUnsubscribe).toBe(false);
 
@@ -41,7 +41,7 @@ describe('plan tiers & entitlements', () => {
     expect(PLAN_LIMITS.plus.maxTags).toBeNull();
     expect(PLAN_LIMITS.plus.maxRules).toBe(10);
     expect(PLAN_LIMITS.plus.allowRegexRules).toBe(true);
-    expect(PLAN_LIMITS.plus.maxMobilizationsPerDay).toBeNull();
+    expect(PLAN_LIMITS.plus.maxExtractionsPerDay).toBeNull();
     expect(PLAN_LIMITS.plus.archiveWindowDays).toBe(365);
     expect(PLAN_LIMITS.plus.retainSavedAfterUnsubscribe).toBe(true);
 
