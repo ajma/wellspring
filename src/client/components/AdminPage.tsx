@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  ClipboardList,
   Clock,
   Database,
   DollarSign,
@@ -10,6 +11,7 @@ import {
   FileText,
   KeyRound,
   Loader2,
+  MessageSquarePlus,
   MousePointerClick,
   Play,
   RefreshCw,
@@ -21,13 +23,22 @@ import {
   Trash2,
   TrendingUp,
   Users,
+  X,
 } from 'lucide-react';
-import type { AdminOverview, AdminUserRow } from '../../shared/admin';
+import {
+  MAX_AUDIT_NOTE_LENGTH,
+  computeDiscountedAnnualPrice,
+  normalizeDiscountPercent,
+  type AdminAuditLogEntry,
+  type AdminOverview,
+  type AdminUserRow,
+} from '../../shared/admin';
 import { simulateScaleEconomics, type AdminCostsReport } from '../../shared/costs';
 import type { AdminTelemetryOverview } from '../../shared/telemetry';
 import type { PlanTier, User } from '../../shared/types';
 import { api } from '../api';
 import { formatRelativeTime } from '../utils/format';
+import { buildAdminUrl, parseAdminTab, type AdminTab } from '../utils/router';
 
 interface AdminPageProps {
   user: User;
@@ -80,12 +91,39 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   onSelfUserUpdated,
   onToast,
 }) => {
-  const [tab, setTab] = useState<'overview' | 'users' | 'feeds' | 'telemetry' | 'costs'>('overview');
+  const [tab, setTab] = useState<AdminTab>(() =>
+    typeof window !== 'undefined' ? parseAdminTab(window.location.pathname) : 'overview'
+  );
+
+  const selectTab = useCallback((nextTab: AdminTab) => {
+    setTab(nextTab);
+    if (typeof window !== 'undefined') {
+      const nextUrl = buildAdminUrl(nextTab);
+      if (window.location.pathname !== nextUrl) {
+        window.history.pushState(null, '', nextUrl);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setTab(parseAdminTab(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [telemetryData, setTelemetryData] = useState<AdminTelemetryOverview | null>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
   const [costsData, setCostsData] = useState<AdminCostsReport | null>(null);
   const [loadingCosts, setLoadingCosts] = useState(false);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLogEntry[]>([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+  const [auditQuery, setAuditQuery] = useState('');
+  const [auditTargetFilter, setAuditTargetFilter] = useState<string>('');
+  const [openNoteEntryId, setOpenNoteEntryId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingNoteEntryId, setSavingNoteEntryId] = useState<string | null>(null);
   const [simFree, setSimFree] = useState(100);
   const [simPlus, setSimPlus] = useState(10);
   const [simPro, setSimPro] = useState(2);
@@ -95,6 +133,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [userQuery, setUserQuery] = useState('');
   const [planFilter, setPlanFilter] = useState<string>('');
+  const [planDialogUser, setPlanDialogUser] = useState<AdminUserRow | null>(null);
+  const [planDialogTier, setPlanDialogTier] = useState<PlanTier>('free');
+  const [planDialogDiscount, setPlanDialogDiscount] = useState('0');
+  const [planDialogJustification, setPlanDialogJustification] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -181,6 +223,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     void loadCosts();
   }, [user.isAdmin, tab, loadCosts]);
 
+  const loadAuditLogs = useCallback(
+    async (q = auditQuery, targetType = auditTargetFilter) => {
+      if (!user.isAdmin) return;
+      setLoadingAudit(true);
+      try {
+        const res = await api.getAdminAuditLogs({
+          q: q.trim() || undefined,
+          targetType: targetType || undefined,
+          limit: 100,
+        });
+        setAuditLogs(res.entries);
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Failed to load audit trail');
+      } finally {
+        setLoadingAudit(false);
+      }
+    },
+    [user.isAdmin, auditQuery, auditTargetFilter, onToast]
+  );
+
   useEffect(() => {
     if (!user.isAdmin || tab !== 'users') return;
     const timer = window.setTimeout(() => {
@@ -189,19 +251,114 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     return () => window.clearTimeout(timer);
   }, [user.isAdmin, tab, userQuery, planFilter, loadUsers]);
 
-  const handleChangePlan = async (target: AdminUserRow, nextPlan: PlanTier) => {
-    if (target.plan === nextPlan) return;
-    setBusyAction(`plan:${target.id}`);
+  useEffect(() => {
+    if (!user.isAdmin || tab !== 'audit') return;
+    const timer = window.setTimeout(() => {
+      void loadAuditLogs(auditQuery, auditTargetFilter);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [user.isAdmin, tab, auditQuery, auditTargetFilter, loadAuditLogs]);
+
+  const handleAddAuditNote = async (entryId: string) => {
+    const trimmed = noteDraft.trim();
+    if (!trimmed || savingNoteEntryId) return;
+    setSavingNoteEntryId(entryId);
     try {
-      await api.updateAdminUser(target.id, { plan: nextPlan });
-      setUsers((prev) => prev.map((u) => (u.id === target.id ? { ...u, plan: nextPlan } : u)));
-      onToast(`Updated ${target.email} to ${nextPlan.toUpperCase()}`);
-      if (target.id === user.id) {
+      const { note } = await api.addAdminAuditNote(entryId, trimmed);
+      setAuditLogs((prev) =>
+        prev.map((item) => (item.id === entryId ? { ...item, notes: [...(item.notes ?? []), note] } : item))
+      );
+      setNoteDraft('');
+      setOpenNoteEntryId(null);
+      onToast('Note added');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to add note');
+    } finally {
+      setSavingNoteEntryId(null);
+    }
+  };
+
+  const openPlanDialog = (target: AdminUserRow) => {
+    setPlanDialogUser(target);
+    setPlanDialogTier(target.plan);
+    setPlanDialogDiscount(String(target.discountPercent));
+    setPlanDialogJustification('');
+  };
+
+  const closePlanDialog = () => {
+    if (busyAction?.startsWith('plan-dialog:')) return;
+    setPlanDialogUser(null);
+    setPlanDialogJustification('');
+  };
+
+  useEffect(() => {
+    if (!planDialogUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busyAction?.startsWith('plan-dialog:')) {
+        setPlanDialogUser(null);
+        setPlanDialogJustification('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [planDialogUser, busyAction]);
+
+  const handleSubmitPlanDialog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planDialogUser) return;
+
+    const trimmedDiscount = planDialogDiscount.trim();
+    const parsedDiscount = trimmedDiscount === '' ? 0 : Number(trimmedDiscount);
+    if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0 || parsedDiscount > 100) {
+      onToast('Discount must be a percentage between 0 and 100');
+      return;
+    }
+    const nextDiscount = normalizeDiscountPercent(parsedDiscount);
+    const trimmedJustification = planDialogJustification.trim();
+    if (!trimmedJustification) {
+      onToast('Justification is required');
+      return;
+    }
+
+    const planChanged = planDialogTier !== planDialogUser.plan;
+    const discountChanged = nextDiscount !== planDialogUser.discountPercent;
+    if (!planChanged && !discountChanged) {
+      onToast('No plan or discount changes to apply');
+      return;
+    }
+
+    const target = planDialogUser;
+    setBusyAction(`plan-dialog:${target.id}`);
+    try {
+      await api.updateAdminUser(target.id, {
+        ...(planChanged ? { plan: planDialogTier } : {}),
+        ...(discountChanged ? { discountPercent: nextDiscount } : {}),
+        justification: trimmedJustification,
+      });
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === target.id
+            ? { ...u, plan: planDialogTier, discountPercent: nextDiscount }
+            : u
+        )
+      );
+      setPlanDialogUser(null);
+      setPlanDialogJustification('');
+      setCostsData(null);
+
+      const parts: string[] = [];
+      if (planChanged) parts.push(`plan → ${planDialogTier.toUpperCase()}`);
+      if (discountChanged) parts.push(`discount → ${nextDiscount}%`);
+      onToast(`Updated ${target.email} (${parts.join(', ')})`);
+
+      if (target.id === user.id && planChanged) {
         await onSelfUserUpdated();
       }
-      void loadOverview();
+      if (planChanged) {
+        void loadOverview();
+      }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to update plan');
+      onToast(err instanceof Error ? err.message : 'Failed to update plan & discount');
     } finally {
       setBusyAction(null);
     }
@@ -376,6 +533,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 if (tab === 'users') void loadUsers();
                 if (tab === 'telemetry') void loadTelemetry();
                 if (tab === 'costs') void loadCosts();
+                if (tab === 'audit') void loadAuditLogs();
               }}
               disabled={loadingOverview}
               className="touch-icon-btn p-2 sm:px-2.5 sm:py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
@@ -421,6 +579,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 label: 'Costs & Margins',
                 Icon: DollarSign,
               },
+              {
+                id: 'audit',
+                label: 'Audit Trail',
+                Icon: ClipboardList,
+              },
             ] as const
           ).map((item) => {
             const active = tab === item.id;
@@ -428,8 +591,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setTab(item.id)}
-                className="py-2.5 border-b-2 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                onClick={() => selectTab(item.id)}
+                className="py-2.5 border-b-2 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 style={{
                   borderColor: active ? 'var(--accent)' : 'transparent',
                   color: active ? 'var(--accent)' : 'var(--text-muted)',
@@ -547,7 +710,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         <span>+{overview.articles.last7d.toLocaleString()} (7d)</span>
                       </div>
                       <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                        Full-text cached: {overview.articles.mobilized.toLocaleString()} · Today: {overview.articles.mobilizationsToday}
+                        Full-text cached: {overview.articles.extracted.toLocaleString()} · Today: {overview.articles.extractionsToday}
                       </div>
                     </div>
 
@@ -771,26 +934,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <th className="py-2.5 px-3 font-semibold">Usage</th>
                       <th className="py-2.5 px-3 font-semibold">Sessions</th>
                       <th className="py-2.5 px-3 font-semibold">Joined</th>
+                      <th className="py-2.5 px-3 font-semibold">Discount</th>
                       <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y" style={{ borderColor: 'var(--border)' }}>
                     {loadingUsers ? (
                       <tr>
-                        <td colSpan={6} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        <td colSpan={7} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                           <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" />
                           Loading users…
                         </td>
                       </tr>
                     ) : users.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        <td colSpan={7} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                           No users match your filter.
                         </td>
                       </tr>
                     ) : (
                       users.map((u) => {
                         const isSelf = u.id === user.id;
+                        const effectiveAnnual = computeDiscountedAnnualPrice(u.plan, u.discountPercent);
+                        const planLabel = u.plan === 'pro' ? 'Pro' : u.plan === 'plus' ? 'Plus' : 'Free';
+                        const planDisplay =
+                          u.discountPercent > 0 ? `${planLabel} (${u.discountPercent}% off)` : planLabel;
                         return (
                           <tr key={u.id} className="hover:bg-[var(--bg-hover)]/40">
                             <td className="py-3 px-4">
@@ -819,21 +987,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                             </td>
 
                             <td className="py-3 px-3">
-                              <select
-                                value={u.plan}
-                                disabled={busyAction === `plan:${u.id}`}
-                                onChange={(e) => void handleChangePlan(u, e.target.value as PlanTier)}
-                                className="px-2 py-1 rounded border text-xs font-medium outline-none cursor-pointer"
-                                style={{
-                                  backgroundColor: 'var(--bg-canvas)',
-                                  borderColor: 'var(--border-strong)',
-                                  color: 'var(--text-primary)',
-                                }}
+                              <button
+                                type="button"
+                                onClick={() => openPlanDialog(u)}
+                                title={`Change plan or discount for ${u.email}`}
+                                className="touch-action-btn inline-flex items-center whitespace-nowrap text-xs font-medium underline underline-offset-2 decoration-dotted hover:decoration-solid cursor-pointer bg-transparent border-0 p-0"
+                                style={{ color: 'var(--accent)' }}
                               >
-                                <option value="free">Free</option>
-                                <option value="plus">Plus</option>
-                                <option value="pro">Pro</option>
-                              </select>
+                                {planDisplay}
+                              </button>
                             </td>
 
                             <td className="py-3 px-3 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
@@ -841,7 +1003,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                                 {u.feedsCount} feeds · {u.foldersCount} folders · {u.tagsCount} tags
                               </div>
                               <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                                {u.rulesCount} rules · {u.starredCount} starred · {u.mobilizationsToday} full-text today
+                                {u.rulesCount} rules · {u.starredCount} starred · {u.extractionsToday} full-text today
                               </div>
                             </td>
 
@@ -851,6 +1013,32 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                             <td className="py-3 px-3 tabular-nums" style={{ color: 'var(--text-muted)' }}>
                               {formatDate(u.createdAt)}
+                            </td>
+
+                            <td className="py-3 px-3">
+                              <button
+                                type="button"
+                                onClick={() => openPlanDialog(u)}
+                                title={`Edit plan or discount for ${u.email}`}
+                                className="touch-action-btn inline-flex items-center text-xs font-medium tabular-nums underline underline-offset-2 decoration-dotted hover:decoration-solid cursor-pointer bg-transparent border-0 p-0"
+                                style={{
+                                  color: u.discountPercent > 0 ? 'var(--accent)' : 'var(--text-muted)',
+                                }}
+                              >
+                                {u.discountPercent > 0 ? `${u.discountPercent}%` : '0%'}
+                              </button>
+                              {u.discountPercent > 0 && (
+                                <div
+                                  className="text-[11px] font-medium tabular-nums mt-0.5"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  {u.plan === 'free'
+                                    ? `${u.discountPercent}% off on upgrade`
+                                    : u.discountPercent === 100
+                                    ? 'Comp ($0/yr)'
+                                    : `${formatUsd(effectiveAnnual)}/yr`}
+                                </div>
+                              )}
                             </td>
 
                             <td className="py-3 px-4">
@@ -1344,6 +1532,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       {formatUsd(costsData.revenue.arrUsd)}/yr · {costsData.usage.plusUsers} Plus ·{' '}
                       {costsData.usage.proUsers} Pro
                     </div>
+                    {costsData.revenue.discountAnnualUsd > 0 && (
+                      <div className="mt-0.5 text-[11px] tabular-nums" style={{ color: 'var(--accent)' }}>
+                        -{formatUsd(costsData.revenue.discountMonthlyUsd)}/mo discounts ({costsData.revenue.discountedPaidUsers}{' '}
+                        user{costsData.revenue.discountedPaidUsers === 1 ? '' : 's'}
+                        {costsData.revenue.compedPaidUsers > 0
+                          ? `, ${costsData.revenue.compedPaidUsers} comped`
+                          : ''}
+                        )
+                      </div>
+                    )}
                   </div>
 
                   <div
@@ -1737,7 +1935,514 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             ) : null}
           </div>
         )}
+
+        {/* AUDIT TRAIL TAB */}
+        {tab === 'audit' && (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold">Admin Audit Trail</h2>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Immutable record of every admin write action across users, feeds, and maintenance jobs.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <div
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs sm:w-64"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
+                >
+                  <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <input
+                    type="text"
+                    value={auditQuery}
+                    onChange={(e) => setAuditQuery(e.target.value)}
+                    placeholder="Filter by actor, target, action…"
+                    className="flex-1 bg-transparent outline-none min-w-0"
+                    style={{ color: 'var(--text-primary)' }}
+                  />
+                </div>
+                <select
+                  value={auditTargetFilter}
+                  onChange={(e) => setAuditTargetFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-md border text-xs font-medium outline-none cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <option value="">All categories</option>
+                  <option value="user">Users</option>
+                  <option value="feed">Feeds</option>
+                  <option value="system">System</option>
+                </select>
+              </div>
+            </div>
+
+            <div
+              className="rounded-xl border overflow-hidden"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+            >
+              {loadingAudit && auditLogs.length === 0 ? (
+                <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" />
+                  Loading audit trail…
+                </div>
+              ) : auditLogs.length === 0 ? (
+                <div className="py-12 px-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  No admin actions recorded yet matching your filter.
+                </div>
+              ) : (
+                <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
+                  {auditLogs.map((entry) => {
+                    const isDanger = entry.action === 'user.deleted' || entry.action === 'user.sessions_revoked';
+                    const isUserChange = entry.targetType === 'user' && !isDanger;
+                    const detailPairs = Object.entries(entry.details || {});
+                    const notes = entry.notes ?? [];
+                    const isComposerOpen = openNoteEntryId === entry.id;
+                    const isSavingNote = savingNoteEntryId === entry.id;
+
+                    return (
+                      <div key={entry.id} className="p-3.5 sm:px-4 space-y-2.5 text-xs">
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className="px-1.5 py-0.5 rounded font-mono text-[10.5px] font-medium shrink-0"
+                                style={{
+                                  backgroundColor: isDanger
+                                    ? 'rgba(220, 38, 38, 0.1)'
+                                    : isUserChange
+                                    ? 'var(--accent-subtle)'
+                                    : 'var(--bg-chrome)',
+                                  color: isDanger
+                                    ? 'var(--danger)'
+                                    : isUserChange
+                                    ? 'var(--accent)'
+                                    : 'var(--text-secondary)',
+                                }}
+                              >
+                                {entry.action}
+                              </span>
+                              <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                                {entry.summary}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              <span>by {entry.actorEmail}</span>
+                              {entry.targetLabel && (
+                                <>
+                                  <span>·</span>
+                                  <span className="truncate max-w-[260px]">target: {entry.targetLabel}</span>
+                                </>
+                              )}
+                            </div>
+
+                            {detailPairs.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {detailPairs.map(([key, val]) => {
+                                  const formatted =
+                                    val &&
+                                    typeof val === 'object' &&
+                                    'from' in (val as Record<string, unknown>) &&
+                                    'to' in (val as Record<string, unknown>)
+                                      ? `${key}: ${String((val as Record<string, unknown>).from)} → ${String((val as Record<string, unknown>).to)}`
+                                      : `${key}: ${typeof val === 'object' ? JSON.stringify(val) : String(val)}`;
+                                  return (
+                                    <span
+                                      key={key}
+                                      className="px-1.5 py-0.5 rounded text-[10.5px] font-mono"
+                                      style={{
+                                        backgroundColor: 'var(--bg-chrome)',
+                                        color: 'var(--text-secondary)',
+                                      }}
+                                    >
+                                      {formatted}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                            <div
+                              className="text-[11px] tabular-nums sm:text-right"
+                              style={{ color: 'var(--text-muted)' }}
+                              title={new Date(entry.createdAt).toLocaleString()}
+                            >
+                              <div>{formatRelativeTime(entry.createdAt)}</div>
+                              <div className="text-[10px] opacity-80">
+                                {new Date(entry.createdAt).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isComposerOpen) {
+                                  setOpenNoteEntryId(null);
+                                  setNoteDraft('');
+                                } else {
+                                  setOpenNoteEntryId(entry.id);
+                                  setNoteDraft('');
+                                }
+                              }}
+                              className="touch-action-btn inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
+                              style={{
+                                backgroundColor: isComposerOpen ? 'var(--accent-subtle)' : 'var(--bg-surface)',
+                                borderColor: isComposerOpen ? 'var(--accent)' : 'var(--border-strong)',
+                                color: isComposerOpen ? 'var(--accent)' : 'var(--text-secondary)',
+                              }}
+                            >
+                              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+                              <span>Add note</span>
+                              {notes.length > 0 && (
+                                <span className="opacity-75 tabular-nums">({notes.length})</span>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        {notes.length > 0 && (
+                          <div
+                            className="pl-3 border-l-2 space-y-2"
+                            style={{ borderColor: 'var(--border-strong)' }}
+                          >
+                            {notes.map((n) => (
+                              <div
+                                key={n.id}
+                                className="rounded-lg px-2.5 py-2 space-y-1"
+                                style={{ backgroundColor: 'var(--bg-chrome)' }}
+                              >
+                                <div
+                                  className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                                    {n.authorEmail}
+                                  </span>
+                                  <span
+                                    className="tabular-nums text-[10.5px]"
+                                    title={new Date(n.createdAt).toLocaleString()}
+                                  >
+                                    {formatRelativeTime(n.createdAt)}
+                                  </span>
+                                </div>
+                                <p
+                                  className="text-xs whitespace-pre-wrap break-words"
+                                  style={{ color: 'var(--text-secondary)' }}
+                                >
+                                  {n.note}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {isComposerOpen && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleAddAuditNote(entry.id);
+                            }}
+                            className="rounded-lg border p-2.5 space-y-2"
+                            style={{
+                              backgroundColor: 'var(--bg-chrome)',
+                              borderColor: 'var(--border-strong)',
+                            }}
+                          >
+                            <textarea
+                              value={noteDraft}
+                              onChange={(e) => setNoteDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleAddAuditNote(entry.id);
+                                } else if (e.key === 'Escape') {
+                                  setOpenNoteEntryId(null);
+                                  setNoteDraft('');
+                                }
+                              }}
+                              rows={2}
+                              maxLength={MAX_AUDIT_NOTE_LENGTH}
+                              placeholder="Add context or follow-up note for this audit entry…"
+                              autoFocus
+                              disabled={isSavingNote}
+                              className="w-full rounded-md border px-2.5 py-1.5 text-xs outline-none resize-y"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: 'var(--border-strong)',
+                                color: 'var(--text-primary)',
+                              }}
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                Author: {user.email}
+                                {noteDraft.length > 1500 && (
+                                  <span className="ml-2 tabular-nums">
+                                    ({noteDraft.length}/{MAX_AUDIT_NOTE_LENGTH})
+                                  </span>
+                                )}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenNoteEntryId(null);
+                                    setNoteDraft('');
+                                  }}
+                                  disabled={isSavingNote}
+                                  className="touch-action-btn px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer"
+                                  style={{
+                                    backgroundColor: 'var(--bg-surface)',
+                                    borderColor: 'var(--border-strong)',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={isSavingNote || !noteDraft.trim()}
+                                  className="touch-action-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                                  style={{
+                                    backgroundColor: 'var(--accent)',
+                                    color: '#ffffff',
+                                  }}
+                                >
+                                  {isSavingNote && <Loader2 className="w-3 h-3 animate-spin" />}
+                                  <span>Save note</span>
+                                </button>
+                              </div>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </main>
+
+      {planDialogUser && (() => {
+        const parsedDiscount = planDialogDiscount.trim() === '' ? 0 : Number(planDialogDiscount);
+        const isDiscountValid =
+          Number.isFinite(parsedDiscount) && parsedDiscount >= 0 && parsedDiscount <= 100;
+        const normalizedDiscount = isDiscountValid ? normalizeDiscountPercent(parsedDiscount) : 0;
+        const hasChanges =
+          planDialogTier !== planDialogUser.plan || normalizedDiscount !== planDialogUser.discountPercent;
+        const isSaving = busyAction === `plan-dialog:${planDialogUser.id}`;
+        const canSubmit =
+          !isSaving && isDiscountValid && hasChanges && planDialogJustification.trim().length > 0;
+        const previewAnnual = computeDiscountedAnnualPrice(planDialogTier, normalizedDiscount);
+
+        const planOptions: Array<{ id: PlanTier; name: string; price: string; desc: string }> = [
+          { id: 'free', name: 'Free', price: '$0/yr', desc: 'Up to 50 feeds, 30-day archive' },
+          { id: 'plus', name: 'Plus', price: '$48/yr ($4/mo)', desc: 'Up to 250 feeds, 1-year archive' },
+          { id: 'pro', name: 'Pro', price: '$89/yr ($7.42/mo)', desc: 'Up to 1,000 feeds, unlimited archive' },
+        ];
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-plan-dialog-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) closePlanDialog();
+            }}
+          >
+            <div
+              className="w-full max-w-md rounded-xl border shadow-xl overflow-hidden"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
+            >
+              <div
+                className="flex items-start justify-between gap-3 px-4 py-3.5 border-b"
+                style={{ borderColor: 'var(--border)' }}
+              >
+                <div className="min-w-0">
+                  <h2 id="admin-plan-dialog-title" className="text-sm font-semibold">
+                    Change Plan &amp; Discount
+                  </h2>
+                  <p className="text-xs truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    {planDialogUser.username} · {planDialogUser.email}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePlanDialog}
+                  disabled={isSaving}
+                  aria-label="Close dialog"
+                  className="touch-icon-btn p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleSubmitPlanDialog(e)} className="p-4 space-y-4">
+                <fieldset className="space-y-2">
+                  <legend className="text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                    Plan
+                  </legend>
+                  <div className="space-y-1.5">
+                    {planOptions.map((opt) => {
+                      const selected = planDialogTier === opt.id;
+                      return (
+                        <label
+                          key={opt.id}
+                          className="flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: selected ? 'var(--accent-subtle)' : 'var(--bg-canvas)',
+                            borderColor: selected ? 'var(--accent)' : 'var(--border-strong)',
+                          }}
+                        >
+                          <input
+                            type="radio"
+                            name="admin-user-plan"
+                            value={opt.id}
+                            checked={selected}
+                            disabled={isSaving}
+                            onChange={() => setPlanDialogTier(opt.id)}
+                            className="mt-0.5 accent-[var(--accent)] cursor-pointer"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                {opt.name}
+                              </span>
+                              <span className="tabular-nums font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                {opt.price}
+                              </span>
+                            </div>
+                            <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                              {opt.desc}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="admin-plan-discount-input"
+                    className="block text-xs font-semibold"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    Discount (%)
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="inline-flex items-center rounded-md border overflow-hidden"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: isDiscountValid ? 'var(--border-strong)' : 'var(--danger)',
+                      }}
+                    >
+                      <input
+                        id="admin-plan-discount-input"
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={100}
+                        step={1}
+                        disabled={isSaving}
+                        value={planDialogDiscount}
+                        onChange={(e) => setPlanDialogDiscount(e.target.value)}
+                        className="w-20 min-h-9 md:min-h-0 px-2.5 py-1.5 text-xs text-right tabular-nums bg-transparent outline-none"
+                        style={{ color: 'var(--text-primary)' }}
+                      />
+                      <span className="pr-2.5 text-xs select-none" style={{ color: 'var(--text-muted)' }}>
+                        %
+                      </span>
+                    </div>
+                    <span className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {!isDiscountValid ? (
+                        <span style={{ color: 'var(--danger)' }}>Enter 0–100</span>
+                      ) : planDialogTier === 'free' ? (
+                        normalizedDiscount > 0 ? `${normalizedDiscount}% off on upgrade` : 'Free ($0/yr)'
+                      ) : normalizedDiscount === 100 ? (
+                        'Comped ($0.00/yr)'
+                      ) : (
+                        `Effective: ${formatUsd(previewAnnual)}/yr`
+                      )}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="admin-plan-justification"
+                    className="block text-xs font-semibold"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    Justification <span style={{ color: 'var(--danger)' }}>*</span>
+                  </label>
+                  <textarea
+                    id="admin-plan-justification"
+                    required
+                    rows={3}
+                    maxLength={MAX_AUDIT_NOTE_LENGTH}
+                    disabled={isSaving}
+                    value={planDialogJustification}
+                    onChange={(e) => setPlanDialogJustification(e.target.value)}
+                    placeholder="Why is this user's plan or discount being changed?"
+                    className="w-full rounded-md border px-2.5 py-2 text-xs outline-none resize-y focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Saved automatically to the Audit Trail notes under {user.email}.
+                  </p>
+                </div>
+
+                <div
+                  className="flex items-center justify-end gap-2 pt-2 border-t"
+                  style={{ borderColor: 'var(--border)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={closePlanDialog}
+                    disabled={isSaving}
+                    className="touch-action-btn px-3 py-1.5 rounded-md border text-xs font-medium cursor-pointer disabled:opacity-40"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!canSubmit}
+                    className="touch-action-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium cursor-pointer disabled:opacity-40"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      color: '#ffffff',
+                    }}
+                  >
+                    {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Apply changes</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

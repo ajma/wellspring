@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { AppContext } from '../env';
-import { isEmailInAdminAllowlist, requireAdmin } from '../auth';
+import { generateId, isEmailInAdminAllowlist, requireAdmin } from '../auth';
 import { refreshFeedById, refreshStaleFeedsForCron, runCronMaintenance } from '../feeds-service';
 import {
   getUtcDateKey,
@@ -9,7 +9,18 @@ import {
   resolveEffectivePlan,
   type PlanTier,
 } from '../../shared/types';
-import type { AdminFeedSummary, AdminOverview, AdminUserRow } from '../../shared/admin';
+import {
+  MAX_AUDIT_NOTE_LENGTH,
+  PLAN_ANNUAL_PRICES_USD,
+  normalizeDiscountPercent,
+  type AdminAuditAction,
+  type AdminAuditLogEntry,
+  type AdminAuditNote,
+  type AdminAuditTargetType,
+  type AdminFeedSummary,
+  type AdminOverview,
+  type AdminUserRow,
+} from '../../shared/admin';
 import type { AdminTelemetryOverview } from '../../shared/telemetry';
 import { buildAdminCostsReport } from '../../shared/costs';
 import { computeArticlePopularityScore, getUtcDayString } from '../telemetry';
@@ -82,14 +93,14 @@ adminRoutes.get('/overview', async (c) => {
          COUNT(*) AS total,
          COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS last_24h,
          COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS last_7d,
-         COALESCE(SUM(CASE WHEN full_content_html IS NOT NULL THEN 1 ELSE 0 END), 0) AS mobilized,
+         COALESCE(SUM(CASE WHEN full_content_html IS NOT NULL THEN 1 ELSE 0 END), 0) AS extracted,
          COALESCE(SUM(
            LENGTH(COALESCE(content_html, '')) +
            LENGTH(COALESCE(full_content_html, '')) +
            LENGTH(COALESCE(summary, '')) +
            LENGTH(title)
          ), 0) AS text_bytes,
-         COALESCE((SELECT SUM(mobilizations_count) FROM user_daily_usage WHERE usage_date = ?), 0) AS mobilizations_today
+         COALESCE((SELECT SUM(extractions_count) FROM user_daily_usage WHERE usage_date = ?), 0) AS extractions_today
        FROM articles`
     )
       .bind(dayAgo, weekAgo, todayKey)
@@ -97,9 +108,9 @@ adminRoutes.get('/overview', async (c) => {
         total: number;
         last_24h: number;
         last_7d: number;
-        mobilized: number;
+        extracted: number;
         text_bytes: number;
-        mobilizations_today: number;
+        extractions_today: number;
       }>(),
     c.env.DB.prepare(
       `SELECT
@@ -276,9 +287,9 @@ adminRoutes.get('/overview', async (c) => {
       total: Number(articleStats?.total || 0),
       last24h: Number(articleStats?.last_24h || 0),
       last7d: Number(articleStats?.last_7d || 0),
-      mobilized: Number(articleStats?.mobilized || 0),
+      extracted: Number(articleStats?.extracted || 0),
       textBytes: Number(articleStats?.text_bytes || 0),
-      mobilizationsToday: Number(articleStats?.mobilizations_today || 0),
+      extractionsToday: Number(articleStats?.extractions_today || 0),
     },
     tables: {
       subscriptions: Number(tableStats?.subscriptions || 0),
@@ -320,14 +331,14 @@ adminRoutes.get('/users', async (c) => {
 
   const { results } = await c.env.DB.prepare(
     `SELECT
-       u.id, u.email, u.username, u.is_admin, u.plan, u.plan_status, u.plan_expires_at, u.created_at,
+       u.id, u.email, u.username, u.is_admin, u.plan, u.plan_status, u.plan_expires_at, u.discount_percent, u.created_at,
        (SELECT COUNT(*) FROM subscriptions s WHERE s.user_id = u.id) AS feeds_count,
        (SELECT COUNT(*) FROM folders fl WHERE fl.user_id = u.id) AS folders_count,
        (SELECT COUNT(*) FROM tags t WHERE t.user_id = u.id) AS tags_count,
        (SELECT COUNT(*) FROM rules r WHERE r.user_id = u.id) AS rules_count,
        (SELECT COUNT(*) FROM user_articles ua WHERE ua.user_id = u.id AND ua.is_starred = 1) AS starred_count,
        (SELECT COUNT(*) FROM sessions se WHERE se.user_id = u.id AND se.expires_at > ?) AS active_sessions,
-       COALESCE((SELECT du.mobilizations_count FROM user_daily_usage du WHERE du.user_id = u.id AND du.usage_date = ?), 0) AS mobilizations_today
+       COALESCE((SELECT du.extractions_count FROM user_daily_usage du WHERE du.user_id = u.id AND du.usage_date = ?), 0) AS extractions_today
      FROM users u
      ${whereSql}
      ORDER BY u.created_at DESC
@@ -342,6 +353,7 @@ adminRoutes.get('/users', async (c) => {
       plan: string;
       plan_status: string;
       plan_expires_at: number | null;
+      discount_percent: number | null;
       created_at: number;
       feeds_count: number;
       folders_count: number;
@@ -349,7 +361,7 @@ adminRoutes.get('/users', async (c) => {
       rules_count: number;
       starred_count: number;
       active_sessions: number;
-      mobilizations_today: number;
+      extractions_today: number;
     }>();
 
   const users: AdminUserRow[] = (results ?? []).map((r) => ({
@@ -360,6 +372,7 @@ adminRoutes.get('/users', async (c) => {
     plan: normalizePlanTier(r.plan),
     planStatus: normalizePlanStatus(r.plan_status),
     planExpiresAt: r.plan_expires_at,
+    discountPercent: normalizeDiscountPercent(r.discount_percent),
     createdAt: r.created_at,
     feedsCount: Number(r.feeds_count || 0),
     foldersCount: Number(r.folders_count || 0),
@@ -367,22 +380,96 @@ adminRoutes.get('/users', async (c) => {
     rulesCount: Number(r.rules_count || 0),
     starredCount: Number(r.starred_count || 0),
     activeSessions: Number(r.active_sessions || 0),
-    mobilizationsToday: Number(r.mobilizations_today || 0),
+    extractionsToday: Number(r.extractions_today || 0),
   }));
 
   return c.json({ users });
 });
 
+async function recordAdminAudit(
+  db: D1Database,
+  entry: {
+    actor: { id: string; email: string };
+    action: AdminAuditAction;
+    targetType: AdminAuditTargetType;
+    targetId?: string | null;
+    targetLabel?: string | null;
+    summary: string;
+    details?: Record<string, unknown>;
+    note?: string | null;
+  }
+): Promise<string> {
+  const id = generateId();
+  const now = Date.now();
+  await db
+    .prepare(
+      `INSERT INTO admin_audit_logs
+         (id, actor_user_id, actor_email, action, target_type, target_id, target_label, summary, details_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      id,
+      entry.actor.id,
+      entry.actor.email,
+      entry.action,
+      entry.targetType,
+      entry.targetId ?? null,
+      entry.targetLabel ?? null,
+      entry.summary,
+      JSON.stringify(entry.details ?? {}),
+      now
+    )
+    .run();
+
+  const trimmedNote = entry.note?.trim();
+  if (trimmedNote) {
+    await db
+      .prepare(
+        `INSERT INTO admin_audit_notes (id, audit_log_id, author_user_id, author_email, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .bind(generateId(), id, entry.actor.id, entry.actor.email, trimmedNote, now)
+      .run();
+  }
+
+  return id;
+}
+
 adminRoutes.patch('/users/:id', async (c) => {
   const actor = c.get('user');
   const targetId = c.req.param('id');
   const body = await c.req
-    .json<{ plan?: PlanTier; planStatus?: string; isAdmin?: boolean }>()
-    .catch(() => ({} as { plan?: PlanTier; planStatus?: string; isAdmin?: boolean }));
+    .json<{
+      plan?: PlanTier;
+      planStatus?: string;
+      isAdmin?: boolean;
+      discountPercent?: number;
+      justification?: string;
+    }>()
+    .catch(
+      () =>
+        ({} as {
+          plan?: PlanTier;
+          planStatus?: string;
+          isAdmin?: boolean;
+          discountPercent?: number;
+          justification?: string;
+        })
+    );
 
-  const existing = await c.env.DB.prepare('SELECT id, email, is_admin FROM users WHERE id = ?')
+  const existing = await c.env.DB.prepare(
+    'SELECT id, email, username, is_admin, plan, plan_status, discount_percent FROM users WHERE id = ?'
+  )
     .bind(targetId)
-    .first<{ id: string; email: string; is_admin: number }>();
+    .first<{
+      id: string;
+      email: string;
+      username?: string;
+      is_admin: number;
+      plan?: string;
+      plan_status?: string;
+      discount_percent?: number | null;
+    }>();
 
   if (!existing) {
     return c.json({ error: 'User not found' }, 404);
@@ -392,25 +479,77 @@ adminRoutes.patch('/users/:id', async (c) => {
     return c.json({ error: 'You cannot remove your own admin access.' }, 400);
   }
 
+  if (body.discountPercent !== undefined) {
+    if (
+      typeof body.discountPercent !== 'number' ||
+      !Number.isFinite(body.discountPercent) ||
+      body.discountPercent < 0 ||
+      body.discountPercent > 100
+    ) {
+      return c.json({ error: 'Discount percentage must be a number between 0 and 100.' }, 400);
+    }
+  }
+
+  let justificationText: string | null = null;
+  if (body.justification !== undefined) {
+    const trimmed = typeof body.justification === 'string' ? body.justification.trim() : '';
+    if (!trimmed) {
+      return c.json({ error: 'Justification cannot be empty.' }, 400);
+    }
+    if (trimmed.length > MAX_AUDIT_NOTE_LENGTH) {
+      return c.json({ error: `Justification must be ${MAX_AUDIT_NOTE_LENGTH} characters or fewer.` }, 400);
+    }
+    justificationText = trimmed;
+  }
+
   const sets: string[] = [];
   const binds: unknown[] = [];
+  const changes: Record<string, { from: unknown; to: unknown }> = {};
+  const changedKinds: string[] = [];
 
   if (body.plan !== undefined) {
+    const nextPlan = normalizePlanTier(body.plan);
+    const prevPlan = normalizePlanTier(existing.plan);
     sets.push('plan = ?');
-    binds.push(normalizePlanTier(body.plan));
+    binds.push(nextPlan);
     if (body.planStatus === undefined) {
       sets.push('plan_status = ?');
       binds.push('active');
       sets.push('plan_expires_at = NULL');
     }
+    if (nextPlan !== prevPlan) {
+      changes.plan = { from: prevPlan, to: nextPlan };
+      changedKinds.push('plan');
+    }
   }
   if (body.planStatus !== undefined) {
+    const nextStatus = normalizePlanStatus(body.planStatus);
+    const prevStatus = normalizePlanStatus(existing.plan_status);
     sets.push('plan_status = ?');
-    binds.push(normalizePlanStatus(body.planStatus));
+    binds.push(nextStatus);
+    if (nextStatus !== prevStatus) {
+      changes.planStatus = { from: prevStatus, to: nextStatus };
+      changedKinds.push('planStatus');
+    }
   }
   if (typeof body.isAdmin === 'boolean') {
+    const prevAdmin = Boolean(existing.is_admin);
     sets.push('is_admin = ?');
     binds.push(body.isAdmin ? 1 : 0);
+    if (body.isAdmin !== prevAdmin) {
+      changes.isAdmin = { from: prevAdmin, to: body.isAdmin };
+      changedKinds.push('isAdmin');
+    }
+  }
+  if (body.discountPercent !== undefined) {
+    const nextDiscount = normalizeDiscountPercent(body.discountPercent);
+    const prevDiscount = normalizeDiscountPercent(existing.discount_percent);
+    sets.push('discount_percent = ?');
+    binds.push(nextDiscount);
+    if (nextDiscount !== prevDiscount) {
+      changes.discountPercent = { from: prevDiscount, to: nextDiscount };
+      changedKinds.push('discountPercent');
+    }
   }
 
   if (sets.length > 0) {
@@ -418,14 +557,58 @@ adminRoutes.patch('/users/:id', async (c) => {
     await c.env.DB.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`)
       .bind(...binds)
       .run();
+
+    let action: AdminAuditAction = 'user.updated';
+    let summary = `Updated user ${existing.email}`;
+    if (changedKinds.length === 1) {
+      if (changedKinds[0] === 'plan') {
+        action = 'user.plan_updated';
+        summary = `Changed plan ${String(changes.plan.from).toUpperCase()} → ${String(changes.plan.to).toUpperCase()} for ${existing.email}`;
+      } else if (changedKinds[0] === 'discountPercent') {
+        action = 'user.discount_updated';
+        summary = `Set discount ${changes.discountPercent.from}% → ${changes.discountPercent.to}% for ${existing.email}`;
+      } else if (changedKinds[0] === 'isAdmin') {
+        action = 'user.admin_updated';
+        summary = changes.isAdmin.to
+          ? `Granted admin access to ${existing.email}`
+          : `Revoked admin access from ${existing.email}`;
+      }
+    } else if (changedKinds.length > 1) {
+      summary = `Updated ${changedKinds.join(', ')} for ${existing.email}`;
+    }
+
+    await recordAdminAudit(c.env.DB, {
+      actor,
+      action,
+      targetType: 'user',
+      targetId,
+      targetLabel: existing.email,
+      summary,
+      details: changes,
+      note: justificationText,
+    });
   }
 
   return c.json({ ok: true });
 });
 
 adminRoutes.post('/users/:id/revoke-sessions', async (c) => {
+  const actor = c.get('user');
   const targetId = c.req.param('id');
-  await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+  const target = await c.env.DB.prepare('SELECT id, email FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ id: string; email: string }>();
+  const delRes = await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
+  const revokedCount = Number(delRes.meta?.changes ?? 0);
+  await recordAdminAudit(c.env.DB, {
+    actor,
+    action: 'user.sessions_revoked',
+    targetType: 'user',
+    targetId,
+    targetLabel: target?.email ?? targetId,
+    summary: `Revoked ${revokedCount} active session${revokedCount === 1 ? '' : 's'} for ${target?.email ?? targetId}`,
+    details: { revokedCount },
+  });
   return c.json({ ok: true });
 });
 
@@ -435,14 +618,51 @@ adminRoutes.delete('/users/:id', async (c) => {
   if (targetId === actor.id) {
     return c.json({ error: 'You cannot delete your own admin account.' }, 400);
   }
+  const target = await c.env.DB.prepare('SELECT id, email, username, plan, discount_percent FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{ id: string; email: string; username: string; plan: string; discount_percent: number | null }>();
+  if (!target) {
+    return c.json({ error: 'User not found' }, 404);
+  }
   await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
+  await recordAdminAudit(c.env.DB, {
+    actor,
+    action: 'user.deleted',
+    targetType: 'user',
+    targetId,
+    targetLabel: target.email,
+    summary: `Deleted user ${target.email} (${normalizePlanTier(target.plan).toUpperCase()})`,
+    details: {
+      email: target.email,
+      username: target.username,
+      plan: normalizePlanTier(target.plan),
+      discountPercent: normalizeDiscountPercent(target.discount_percent),
+    },
+  });
   return c.json({ ok: true });
 });
 
 adminRoutes.post('/feeds/:id/refresh', async (c) => {
+  const actor = c.get('user');
   const feedId = c.req.param('id');
   try {
     const result = await refreshFeedById(c.env.DB, feedId, true);
+    await recordAdminAudit(c.env.DB, {
+      actor,
+      action: 'feed.force_refreshed',
+      targetType: 'feed',
+      targetId: feedId,
+      targetLabel: result.title || result.url,
+      summary: result.error
+        ? `Force-refreshed "${result.title}" (error: ${result.error})`
+        : `Force-refreshed "${result.title}" (+${result.newArticlesCount} new)`,
+      details: {
+        url: result.url,
+        newArticlesCount: result.newArticlesCount,
+        notModified: Boolean(result.notModified),
+        ...(result.error ? { error: result.error } : {}),
+      },
+    });
     return c.json({ result });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Feed refresh failed' }, 404);
@@ -450,13 +670,183 @@ adminRoutes.post('/feeds/:id/refresh', async (c) => {
 });
 
 adminRoutes.post('/maintenance/cron', async (c) => {
+  const actor = c.get('user');
   await Promise.all([refreshStaleFeedsForCron(c.env.DB, 25), runCronMaintenance(c.env.DB)]);
+  await recordAdminAudit(c.env.DB, {
+    actor,
+    action: 'maintenance.cron_run',
+    targetType: 'system',
+    targetLabel: 'Background Cron',
+    summary: 'Triggered manual cron feed refresh batch (25) & session cleanup',
+    details: { batchSize: 25 },
+  });
   return c.json({ ok: true });
 });
 
 adminRoutes.post('/maintenance/sessions', async (c) => {
+  const actor = c.get('user');
   await runCronMaintenance(c.env.DB);
+  await recordAdminAudit(c.env.DB, {
+    actor,
+    action: 'maintenance.sessions_pruned',
+    targetType: 'system',
+    targetLabel: 'Session Cleanup',
+    summary: 'Pruned expired sessions & stale daily usage counters',
+    details: {},
+  });
   return c.json({ ok: true });
+});
+
+adminRoutes.get('/audit', async (c) => {
+  const q = (c.req.query('q') || '').trim().toLowerCase();
+  const targetType = (c.req.query('targetType') || '').trim().toLowerCase();
+  const limit = Math.max(1, Math.min(200, Number(c.req.query('limit')) || 100));
+
+  const where: string[] = [];
+  const binds: unknown[] = [];
+
+  if (targetType === 'user' || targetType === 'feed' || targetType === 'system') {
+    where.push('target_type = ?');
+    binds.push(targetType);
+  }
+  if (q) {
+    const pattern = `%${q}%`;
+    where.push(
+      '(LOWER(summary) LIKE ? OR LOWER(actor_email) LIKE ? OR LOWER(COALESCE(target_label, \'\')) LIKE ? OR LOWER(action) LIKE ?)'
+    );
+    binds.push(pattern, pattern, pattern, pattern);
+  }
+
+  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  binds.push(limit);
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, actor_user_id, actor_email, action, target_type, target_id, target_label, summary, details_json, created_at
+     FROM admin_audit_logs
+     ${whereSql}
+     ORDER BY created_at DESC
+     LIMIT ?`
+  )
+    .bind(...binds)
+    .all<{
+      id: string;
+      actor_user_id: string;
+      actor_email: string;
+      action: string;
+      target_type: AdminAuditTargetType;
+      target_id: string | null;
+      target_label: string | null;
+      summary: string;
+      details_json: string;
+      created_at: number;
+    }>();
+
+  const rows = results ?? [];
+  const notesByLogId = new Map<string, AdminAuditNote[]>();
+
+  if (rows.length > 0) {
+    // Chunk IDs to stay well below D1's 100-bind-parameter limit per statement
+    const CHUNK_SIZE = 80;
+    for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+      const chunkIds = rows.slice(i, i + CHUNK_SIZE).map((r) => r.id);
+      const placeholders = chunkIds.map(() => '?').join(',');
+      const noteRes = await c.env.DB.prepare(
+        `SELECT id, audit_log_id, author_user_id, author_email, note, created_at
+         FROM admin_audit_notes
+         WHERE audit_log_id IN (${placeholders})
+         ORDER BY created_at ASC`
+      )
+        .bind(...chunkIds)
+        .all<{
+          id: string;
+          audit_log_id: string;
+          author_user_id: string;
+          author_email: string;
+          note: string;
+          created_at: number;
+        }>();
+      for (const n of noteRes.results ?? []) {
+        const list = notesByLogId.get(n.audit_log_id) ?? [];
+        list.push({
+          id: n.id,
+          auditLogId: n.audit_log_id,
+          authorUserId: n.author_user_id,
+          authorEmail: n.author_email,
+          note: n.note,
+          createdAt: n.created_at,
+        });
+        notesByLogId.set(n.audit_log_id, list);
+      }
+    }
+  }
+
+  const entries: AdminAuditLogEntry[] = rows.map((r) => {
+    let details: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(r.details_json || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        details = parsed as Record<string, unknown>;
+      }
+    } catch {
+      details = {};
+    }
+    return {
+      id: r.id,
+      actorUserId: r.actor_user_id,
+      actorEmail: r.actor_email,
+      action: r.action,
+      targetType: r.target_type,
+      targetId: r.target_id,
+      targetLabel: r.target_label,
+      summary: r.summary,
+      details,
+      createdAt: r.created_at,
+      notes: notesByLogId.get(r.id) ?? [],
+    };
+  });
+
+  return c.json({ entries });
+});
+
+adminRoutes.post('/audit/:id/notes', async (c) => {
+  const actor = c.get('user');
+  const auditLogId = c.req.param('id');
+  const body = await c.req.json<{ note?: unknown }>().catch(() => ({} as { note?: unknown }));
+
+  const noteText = typeof body.note === 'string' ? body.note.trim() : '';
+  if (!noteText) {
+    return c.json({ error: 'Note text is required' }, 400);
+  }
+  if (noteText.length > MAX_AUDIT_NOTE_LENGTH) {
+    return c.json({ error: `Note must be ${MAX_AUDIT_NOTE_LENGTH} characters or fewer` }, 400);
+  }
+
+  const existing = await c.env.DB.prepare('SELECT id FROM admin_audit_logs WHERE id = ?')
+    .bind(auditLogId)
+    .first<{ id: string }>();
+  if (!existing) {
+    return c.json({ error: 'Audit trail entry not found' }, 404);
+  }
+
+  const id = generateId();
+  const createdAt = Date.now();
+  await c.env.DB.prepare(
+    `INSERT INTO admin_audit_notes (id, audit_log_id, author_user_id, author_email, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, auditLogId, actor.id, actor.email, noteText, createdAt)
+    .run();
+
+  const note: AdminAuditNote = {
+    id,
+    auditLogId,
+    authorUserId: actor.id,
+    authorEmail: actor.email,
+    note: noteText,
+    createdAt,
+  };
+
+  return c.json({ note }, 201);
 });
 
 adminRoutes.get('/telemetry', async (c) => {
@@ -516,7 +906,7 @@ adminRoutes.get('/telemetry', async (c) => {
          SUM(outbound_clicks) AS outbound_clicks,
          SUM(stars) AS stars,
          SUM(read_laters) AS read_laters,
-         SUM(mobilizes) AS mobilizes,
+         SUM(extractions) AS extractions,
          SUM(total_read_ms) AS total_read_ms
        FROM article_engagement_daily
        WHERE day >= ? AND last_event_at >= ?
@@ -532,7 +922,7 @@ adminRoutes.get('/telemetry', async (c) => {
         outbound_clicks: number;
         stars: number;
         read_laters: number;
-        mobilizes: number;
+        extractions: number;
         total_read_ms: number;
       }>(),
     c.env.ANALYTICS_DB.prepare(
@@ -659,7 +1049,7 @@ adminRoutes.get('/telemetry', async (c) => {
           outboundClicks: r.outbound_clicks,
           stars: r.stars,
           readLaters: r.read_laters,
-          mobilizes: r.mobilizes,
+          extractions: r.extractions,
           totalReadMs: r.total_read_ms,
           publishedAt: meta.published_at,
           now,
@@ -708,10 +1098,11 @@ adminRoutes.get('/costs', async (c) => {
   const cutoff30d = now - 30 * 86_400_000;
 
   const [usersRes, mainStatsRow, subRowStats, analyticsStatsRow] = await Promise.all([
-    c.env.DB.prepare('SELECT plan, plan_status, plan_expires_at FROM users').all<{
+    c.env.DB.prepare('SELECT plan, plan_status, plan_expires_at, discount_percent FROM users').all<{
       plan: string | null;
       plan_status: string | null;
       plan_expires_at: number | null;
+      discount_percent: number | null;
     }>(),
     c.env.DB.prepare(
       `SELECT
@@ -770,11 +1161,29 @@ adminRoutes.get('/costs', async (c) => {
   let freeUsers = 0;
   let plusUsers = 0;
   let proUsers = 0;
+  let discountedPaidUsers = 0;
+  let compedPaidUsers = 0;
+  let annualDiscountUsd = 0;
   for (const u of usersRes.results ?? []) {
     const tier = resolveEffectivePlan(u.plan, u.plan_status, u.plan_expires_at, now);
-    if (tier === 'pro') proUsers++;
-    else if (tier === 'plus') plusUsers++;
-    else freeUsers++;
+    const pct = normalizeDiscountPercent(u.discount_percent);
+    if (tier === 'pro') {
+      proUsers++;
+      if (pct > 0) {
+        discountedPaidUsers++;
+        annualDiscountUsd += PLAN_ANNUAL_PRICES_USD.pro * (pct / 100);
+      }
+      if (pct === 100) compedPaidUsers++;
+    } else if (tier === 'plus') {
+      plusUsers++;
+      if (pct > 0) {
+        discountedPaidUsers++;
+        annualDiscountUsd += PLAN_ANNUAL_PRICES_USD.plus * (pct / 100);
+      }
+      if (pct === 100) compedPaidUsers++;
+    } else {
+      freeUsers++;
+    }
   }
   const totalUsers = freeUsers + plusUsers + proUsers;
 
@@ -820,6 +1229,9 @@ adminRoutes.get('/costs', async (c) => {
       freeUsers,
       plusUsers,
       proUsers,
+      discountedPaidUsers,
+      compedPaidUsers,
+      annualDiscountUsd,
       activeUsers30d,
       totalFeeds,
       totalArticles,

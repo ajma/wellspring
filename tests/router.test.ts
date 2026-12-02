@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildAdminUrl,
   buildReaderUrl,
   getAuthPathMode,
   isAdminPath,
   isHomePath,
   isPricingPath,
+  parseAdminTab,
   parseReaderUrl,
 } from '../src/client/utils/router';
 
@@ -110,7 +112,22 @@ describe('Reader URL router', () => {
 
     expect(isAdminPath('/admin')).toBe(true);
     expect(isAdminPath('/admin/')).toBe(true);
+    expect(isAdminPath('/admin/users')).toBe(true);
+    expect(isAdminPath('/admin/audit/')).toBe(true);
+    expect(isAdminPath('/administrator')).toBe(false);
     expect(isAdminPath('/pricing')).toBe(false);
+
+    expect(parseAdminTab('/admin')).toBe('overview');
+    expect(parseAdminTab('/admin/users')).toBe('users');
+    expect(parseAdminTab('/admin/feeds/')).toBe('feeds');
+    expect(parseAdminTab('/admin/telemetry')).toBe('telemetry');
+    expect(parseAdminTab('/admin/costs')).toBe('costs');
+    expect(parseAdminTab('/admin/audit')).toBe('audit');
+    expect(parseAdminTab('/admin/unknown')).toBe('overview');
+
+    expect(buildAdminUrl('overview')).toBe('/admin');
+    expect(buildAdminUrl('users')).toBe('/admin/users');
+    expect(buildAdminUrl('audit')).toBe('/admin/audit');
 
     expect(isHomePath('/')).toBe(true);
     expect(isHomePath('/home')).toBe(true);

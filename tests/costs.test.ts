@@ -81,4 +81,57 @@ describe('Admin resource cost & margin calculator', () => {
     expect(sim.margins.netProfitAnnualUsd).toBeGreaterThan(350);
     expect(sim.margins.grossMarginPct).toBeGreaterThan(75);
   });
+
+  it('factors partial and 100% comped user discounts into revenue, Stripe fees, and margins', () => {
+    const base = {
+      totalUsers: 5,
+      freeUsers: 2,
+      plusUsers: 2, // gross $96/yr
+      proUsers: 1,  // gross $89/yr -> total gross $185/yr
+      activeUsers30d: 5,
+      totalFeeds: 80,
+      totalArticles: 5_000,
+      articlesLast30d: 1_000,
+      mainDbEstimatedBytes: 50 * 1024 * 1024,
+      avgArticleDiskBytes: 10_500,
+      userArticlesUpdated30d: 500,
+      telemetryEventsTotal: 1_000,
+      telemetryEvents30d: 500,
+      analyticsDbEstimatedBytes: 1024 * 1024,
+      estWorkerRequests30d: 10_000,
+      estD1Reads30d: 5_000_000,
+      estD1Writes30d: 10_000,
+    };
+
+    // 1 Plus user 50% off (-$24/yr) + 1 Pro user 100% comped (-$89/yr) -> -$113/yr discount
+    const discounted = buildAdminCostsReport({
+      ...base,
+      discountedPaidUsers: 2,
+      compedPaidUsers: 1,
+      annualDiscountUsd: 24 + 89,
+    });
+
+    expect(discounted.revenue.grossArrUsd).toBe(185);
+    expect(discounted.revenue.arrUsd).toBe(72); // 1 full Plus ($48) + 1 half Plus ($24) + 1 comp Pro ($0)
+    expect(discounted.revenue.mrrUsd).toBe(6);
+    expect(discounted.revenue.discountAnnualUsd).toBe(113);
+    expect(discounted.revenue.compedPaidUsers).toBe(1);
+    // Billed invoices = 2 (the 2 Plus users; comped Pro incurs $0 Stripe fee):
+    // (72 * 0.029 + 2 * 0.30) / 12 = (2.088 + 0.60) / 12 = 0.224 -> $0.22/mo
+    expect(discounted.revenue.stripeMonthlyUsd).toBe(0.22);
+
+    // All paid users 100% comped -> $0 revenue, $0 Stripe fees, null gross margin
+    const allComped = buildAdminCostsReport({
+      ...base,
+      plusUsers: 1,
+      proUsers: 0,
+      discountedPaidUsers: 1,
+      compedPaidUsers: 1,
+      annualDiscountUsd: 48,
+    });
+    expect(allComped.revenue.arrUsd).toBe(0);
+    expect(allComped.revenue.mrrUsd).toBe(0);
+    expect(allComped.revenue.stripeMonthlyUsd).toBe(0);
+    expect(allComped.margins.grossMarginPct).toBeNull();
+  });
 });

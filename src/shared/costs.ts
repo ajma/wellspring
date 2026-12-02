@@ -23,6 +23,10 @@ export interface ResourceUsageSnapshot {
   plusUsers: number;
   proUsers: number;
   activeUsers30d: number;
+  // Optional per-user discounts across paid plans (Plus + Pro)
+  discountedPaidUsers?: number;
+  compedPaidUsers?: number; // 100% off -> $0 charge & $0 Stripe fee
+  annualDiscountUsd?: number;
   // Main DB (wellspring-db)
   totalFeeds: number;
   totalArticles: number;
@@ -68,6 +72,12 @@ export interface AdminCostsReport {
   revenue: {
     mrrUsd: number;
     arrUsd: number;
+    grossMrrUsd: number;
+    grossArrUsd: number;
+    discountMonthlyUsd: number;
+    discountAnnualUsd: number;
+    discountedPaidUsers: number;
+    compedPaidUsers: number;
     stripeMonthlyUsd: number;
     netRevenueMonthlyUsd: number;
   };
@@ -137,11 +147,29 @@ export function buildAdminCostsReport(
   );
   const reqsOverageMonthly = reqsOverageM * CLOUDFLARE_RATES.overagePerMillionRequests;
 
-  const arrUsd =
+  const grossArrUsd =
     usage.plusUsers * CLOUDFLARE_RATES.plusAnnualPrice +
     usage.proUsers * CLOUDFLARE_RATES.proAnnualPrice;
+  const grossMrrUsd = grossArrUsd / 12;
+  const discountAnnualUsd = Math.min(grossArrUsd, Math.max(0, usage.annualDiscountUsd ?? 0));
+  const discountMonthlyUsd = discountAnnualUsd / 12;
+  const discountedPaidUsers = Math.max(0, Math.floor(usage.discountedPaidUsers ?? 0));
+  const compedPaidUsers = Math.min(
+    usage.plusUsers + usage.proUsers,
+    Math.max(0, Math.floor(usage.compedPaidUsers ?? 0))
+  );
+
+  const arrUsd = Math.max(0, grossArrUsd - discountAnnualUsd);
   const mrrUsd = arrUsd / 12;
-  const stripeMonthly = calculateMonthlyStripeFees(usage.plusUsers, usage.proUsers);
+
+  // Billed annual invoices = paid subscribers minus 100%-comped accounts ($0 invoices incur $0 Stripe fee)
+  const billedAnnualInvoices = Math.max(0, usage.plusUsers + usage.proUsers - compedPaidUsers);
+  const stripeMonthly =
+    arrUsd > 0
+      ? (arrUsd * CLOUDFLARE_RATES.stripePercent +
+          billedAnnualInvoices * CLOUDFLARE_RATES.stripeFixedPerInvoice) /
+        12
+      : 0;
 
   const fixedMonthly = CLOUDFLARE_RATES.workersPaidBaseMonthly + CLOUDFLARE_RATES.domainMonthly;
   const cloudflareOverageMonthly =
@@ -233,8 +261,13 @@ export function buildAdminCostsReport(
       id: 'stripe',
       label: 'Payment Processing (Stripe annual)',
       category: 'payments',
-      usageLabel: `${usage.plusUsers} Plus · ${usage.proUsers} Pro`,
-      allowanceLabel: '2.9% + $0.30 per annual charge',
+      usageLabel:
+        compedPaidUsers > 0
+          ? `${usage.plusUsers} Plus · ${usage.proUsers} Pro (${compedPaidUsers} comped)`
+          : discountedPaidUsers > 0
+          ? `${usage.plusUsers} Plus · ${usage.proUsers} Pro (${discountedPaidUsers} discounted)`
+          : `${usage.plusUsers} Plus · ${usage.proUsers} Pro`,
+      allowanceLabel: '2.9% + $0.30 per billed annual charge',
       monthlyUsd: roundUsd(stripeMonthly),
       annualUsd: roundUsd(stripeMonthly * 12),
       isOverage: false,
@@ -323,6 +356,12 @@ export function buildAdminCostsReport(
     revenue: {
       mrrUsd: roundUsd(mrrUsd),
       arrUsd: roundUsd(arrUsd),
+      grossMrrUsd: roundUsd(grossMrrUsd),
+      grossArrUsd: roundUsd(grossArrUsd),
+      discountMonthlyUsd: roundUsd(discountMonthlyUsd),
+      discountAnnualUsd: roundUsd(discountAnnualUsd),
+      discountedPaidUsers,
+      compedPaidUsers,
       stripeMonthlyUsd: roundUsd(stripeMonthly),
       netRevenueMonthlyUsd: roundUsd(mrrUsd - stripeMonthly),
     },

@@ -10,16 +10,31 @@ export interface ParsedReaderUrl {
   q: string;
 }
 
+export type AdminTab = 'overview' | 'users' | 'feeds' | 'telemetry' | 'costs' | 'audit';
+
 const VALID_VIEWS = new Set<ViewMode>(['list', 'expanded', 'column', 'card', 'magazine']);
 const VALID_FILTERS = new Set<FilterMode>(['unread', 'all']);
 const VALID_SORTS = new Set<SortOrder>(['newest', 'oldest']);
+const VALID_ADMIN_TABS = new Set<AdminTab>(['overview', 'users', 'feeds', 'telemetry', 'costs', 'audit']);
 
 export function isPricingPath(pathname: string): boolean {
   return (pathname.replace(/\/+$/, '') || '/') === '/pricing';
 }
 
 export function isAdminPath(pathname: string): boolean {
-  return (pathname.replace(/\/+$/, '') || '/') === '/admin';
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return clean === '/admin' || clean.startsWith('/admin/');
+}
+
+export function parseAdminTab(pathname: string): AdminTab {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (!clean.startsWith('/admin/')) return 'overview';
+  const seg = clean.slice('/admin/'.length).split('/')[0] as AdminTab;
+  return VALID_ADMIN_TABS.has(seg) ? seg : 'overview';
+}
+
+export function buildAdminUrl(tab: AdminTab): string {
+  return tab === 'overview' ? '/admin' : `/admin/${tab}`;
 }
 
 export function isHomePath(pathname: string): boolean {

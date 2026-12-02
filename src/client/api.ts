@@ -1,4 +1,4 @@
-import type { AdminOverview, AdminUserRow } from '../shared/admin';
+import type { AdminAuditLogEntry, AdminAuditNote, AdminOverview, AdminUserRow } from '../shared/admin';
 import type { AdminCostsReport } from '../shared/costs';
 import type {
   AdminTelemetryOverview,
@@ -190,7 +190,7 @@ export const api = {
       customTitle?: string | null;
       folderId?: string | null;
       viewMode?: ViewMode | null;
-      alwaysMobilize?: boolean;
+      alwaysExtract?: boolean;
     }
   ) =>
     request<{ sidebar: SidebarSnapshot }>(`/api/subscriptions/${subId}`, {
@@ -300,14 +300,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ tagId, action }),
     }),
-  mobilizeArticle: (articleId: string, force = false) =>
+  extractArticle: (articleId: string, force = false) =>
     request<{
       fullContentHtml: string;
       cached: boolean;
-      mobilizationsToday?: number;
-      maxMobilizationsPerDay?: number | null;
+      extractionsToday?: number;
+      maxExtractionsPerDay?: number | null;
     }>(
-      `/api/articles/${articleId}/mobilize${force ? '?force=1' : ''}`,
+      `/api/articles/${articleId}/extract${force ? '?force=1' : ''}`,
       { method: 'POST' }
     ),
 
@@ -386,7 +386,13 @@ export const api = {
   },
   updateAdminUser: (
     userId: string,
-    patch: { plan?: PlanTier; planStatus?: PlanStatus; isAdmin?: boolean }
+    patch: {
+      plan?: PlanTier;
+      planStatus?: PlanStatus;
+      isAdmin?: boolean;
+      discountPercent?: number;
+      justification?: string;
+    }
   ) =>
     request<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
       method: 'PATCH',
@@ -410,6 +416,19 @@ export const api = {
     request<{ ok: boolean }>('/api/admin/maintenance/sessions', { method: 'POST' }),
   getAdminTelemetry: () => request<AdminTelemetryOverview>('/api/admin/telemetry'),
   getAdminCosts: () => request<AdminCostsReport>('/api/admin/costs'),
+  getAdminAuditLogs: (params?: { q?: string; targetType?: string; limit?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set('q', params.q);
+    if (params?.targetType) sp.set('targetType', params.targetType);
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return request<{ entries: AdminAuditLogEntry[] }>(`/api/admin/audit${qs ? `?${qs}` : ''}`);
+  },
+  addAdminAuditNote: (auditLogId: string, note: string) =>
+    request<{ note: AdminAuditNote }>(`/api/admin/audit/${encodeURIComponent(auditLogId)}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
 
   // Telemetry & Discover
   sendTelemetryEvents: (events: TelemetryEventInput[]) =>

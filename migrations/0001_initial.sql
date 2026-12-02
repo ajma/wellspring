@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   plan TEXT NOT NULL DEFAULT 'free',
   plan_status TEXT NOT NULL DEFAULT 'active',
   plan_expires_at INTEGER,
+  discount_percent INTEGER NOT NULL DEFAULT 0,
   is_admin INTEGER NOT NULL DEFAULT 0,
   fever_api_key TEXT,
   stripe_customer_id TEXT,
@@ -25,7 +26,7 @@ CREATE INDEX IF NOT EXISTS idx_users_last_active ON users(last_active_at);
 CREATE TABLE IF NOT EXISTS user_daily_usage (
   user_id TEXT NOT NULL,
   usage_date TEXT NOT NULL,
-  mobilizations_count INTEGER NOT NULL DEFAULT 0,
+  extractions_count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, usage_date),
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
@@ -84,7 +85,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   custom_title TEXT,
   view_mode TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
-  always_mobilize INTEGER NOT NULL DEFAULT 0,
+  always_extract INTEGER NOT NULL DEFAULT 0,
   marked_all_read_at INTEGER,
   created_at INTEGER NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -216,3 +217,32 @@ CREATE TABLE IF NOT EXISTS saved_searches (
 );
 
 CREATE INDEX IF NOT EXISTS idx_saved_searches_user_id ON saved_searches(user_id);
+
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id TEXT PRIMARY KEY,
+  actor_user_id TEXT NOT NULL,
+  actor_email TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT,
+  target_label TEXT,
+  summary TEXT NOT NULL,
+  details_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_action ON admin_audit_logs(action, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_actor ON admin_audit_logs(actor_user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS admin_audit_notes (
+  id TEXT PRIMARY KEY,
+  audit_log_id TEXT NOT NULL,
+  author_user_id TEXT NOT NULL,
+  author_email TEXT NOT NULL,
+  note TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (audit_log_id) REFERENCES admin_audit_logs(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_notes_log_created ON admin_audit_notes(audit_log_id, created_at ASC);
