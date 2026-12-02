@@ -188,10 +188,10 @@ const UnreadMarkReadBadge: React.FC<{
       }}
       title={`Mark all ${count.toLocaleString()} unread in ${label} as read`}
       aria-label={`Mark all ${count.toLocaleString()} unread in ${label} as read`}
-      className={`group/unread inline-flex items-center justify-center shrink-0 rounded cursor-pointer transition-colors ${
+      className={`group/unread relative inline-flex items-center justify-center shrink-0 h-5 leading-none rounded cursor-pointer transition-colors ${
         pill
-          ? 'min-w-[26px] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums hover:bg-[var(--accent)] hover:text-white'
-          : `min-w-[24px] px-1 py-0.5 ${compact ? 'text-[11px]' : 'text-xs'} font-semibold tabular-nums hover:bg-[var(--accent-subtle)] hover:text-[var(--accent)]`
+          ? 'min-w-[26px] px-1.5 text-[11px] font-semibold tabular-nums hover:bg-[var(--accent)] hover:text-white'
+          : `min-w-[24px] px-1 ${compact ? 'text-[11px]' : 'text-xs'} font-semibold tabular-nums hover:bg-[var(--accent-subtle)] hover:text-[var(--accent)]`
       }`}
       style={
         pill
@@ -199,10 +199,10 @@ const UnreadMarkReadBadge: React.FC<{
           : { color: 'var(--text-muted)' }
       }
     >
-      <span className="group-hover/unread:hidden group-focus-visible/unread:hidden">
+      <span className="group-hover/unread:opacity-0 group-focus-visible/unread:opacity-0">
         {count}
       </span>
-      <CheckCheck className="hidden group-hover/unread:block group-focus-visible/unread:block w-3.5 h-3.5" />
+      <CheckCheck className="pointer-events-none absolute inset-0 m-auto w-3.5 h-3.5 opacity-0 group-hover/unread:opacity-100 group-focus-visible/unread:opacity-100" />
     </button>
   );
 };
