@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /home
+Allow: /pricing
+Allow: /demo
+Allow: /help
+Allow: /privacy
+Allow: /terms
+Disallow: /api/
+Disallow: /admin

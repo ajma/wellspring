@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, Typecheck, Test, Migrations & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint (Biome)
+        run: npm run lint
+
+      - name: Typecheck (TypeScript)
+        run: npm run typecheck
+
+      - name: Unit & integration tests (Vitest)
+        run: npm test
+
+      - name: Verify D1 migrations on clean local DBs
+        run: |
+          npm run db:migrate:local
+          npm run db:analytics:migrate:local
+
+      - name: Production build (Worker & Client)
+        run: npm run build
+
+  security:
+    name: Security & Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure secrets & local state are not tracked
+        run: |
+          if git ls-files --error-unmatch .dev.vars 2>/dev/null; then
+            echo "ERROR: .dev.vars must never be committed"
+            exit 1
+          fi
+          if git ls-files .wrangler dist | grep -q .; then
+            echo "ERROR: .wrangler/ or dist/ build artifacts must not be committed"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Audit dependencies (high/critical)
+        continue-on-error: true
+        run: npm audit --audit-level=high
