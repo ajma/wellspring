@@ -12,6 +12,7 @@ import { profileRoutes } from './routes/profile';
 import { discoverRoutes, telemetryRoutes } from './routes/telemetry';
 import { newsletterRoutes } from './routes/newsletters';
 import { pruneRawTelemetry, refreshStaleFeedsForCron, runCronMaintenance } from './feeds-service';
+import { archiveCompletedMonthAnalyticsToR2 } from './analytics-archive';
 import { preseedNextReaderSalt } from './reader-key';
 import { routeInboundEmail } from './newsletters';
 import type { InboundEmailLike } from './support';
@@ -66,12 +67,16 @@ export default {
   },
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     const now = Date.now();
+    const shouldCheckMonthlyArchive = new Date(now).getUTCMinutes() < 5;
     ctx.waitUntil(
       Promise.all([
         refreshStaleFeedsForCron(env.DB, 25, env.CONTENT_BUCKET),
         runCronMaintenance(env.DB),
         pruneRawTelemetry(env.ANALYTICS_DB, now),
         preseedNextReaderSalt(env.CACHE_KV),
+        ...(shouldCheckMonthlyArchive
+          ? [archiveCompletedMonthAnalyticsToR2(env.ANALYTICS_DB, env.CONTENT_BUCKET, now)]
+          : []),
       ])
     );
   },
