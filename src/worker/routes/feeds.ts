@@ -354,7 +354,7 @@ export async function ensureFolder(
   return id;
 }
 
-async function subscribeUserToFeedUrl(
+export async function subscribeUserToFeedUrl(
   db: D1Database,
   user: User,
   inputUrl: string,

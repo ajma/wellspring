@@ -6,6 +6,7 @@ import { articleRoutes } from './routes/articles';
 import { rulesAndTagsRoutes } from './routes/rules';
 import { adminRoutes } from './routes/admin';
 import { feverRoutes } from './routes/fever';
+import { greaderRoutes } from './routes/greader';
 import { faviconRoutes } from './routes/favicon';
 import { profileRoutes } from './routes/profile';
 import { discoverRoutes, telemetryRoutes } from './routes/telemetry';
@@ -32,6 +33,8 @@ api.get('/health', (c) => c.json({ status: 'ok', service: 'wellspring' }));
 
 api.route('/auth', authRoutes);
 api.route('/fever', feverRoutes);
+api.route('/greader', greaderRoutes);
+api.route('/greader.php', greaderRoutes);
 api.route('/favicon', faviconRoutes);
 api.route('/u', profileRoutes);
 api.route('/telemetry', telemetryRoutes);

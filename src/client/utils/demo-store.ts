@@ -311,6 +311,7 @@ export class DemoStore {
         enabled: false,
         allowed: false,
         endpointUrl: 'https://wellspring.app/api/fever',
+        greaderEndpointUrl: 'https://wellspring.app/api/greader',
         email: this.user.email,
       } as T;
     }

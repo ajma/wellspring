@@ -189,17 +189,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Fever API state
+  // Third-party API sync state (Google Reader & Fever)
   const [fever, setFever] = useState<{
     enabled: boolean;
     allowed: boolean;
     endpointUrl: string;
+    greaderEndpointUrl?: string;
     email: string;
   } | null>(null);
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
   const [feverBusy, setFeverBusy] = useState(false);
   const [feverError, setFeverError] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<'url' | 'email' | 'password' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'greader' | 'url' | 'email' | 'password' | null>(null);
 
   const limits = getPlanLimits(user.plan);
   const isDesktop =
@@ -397,7 +398,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   };
 
-  const copyValue = async (key: 'url' | 'email' | 'password', value: string) => {
+  const copyValue = async (key: 'greader' | 'url' | 'email' | 'password', value: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedKey(key);
@@ -416,6 +417,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         enabled: res.enabled,
         allowed: res.allowed,
         endpointUrl: res.endpointUrl,
+        greaderEndpointUrl: res.greaderEndpointUrl,
         email: res.email,
       });
       setGeneratedPassword(res.password);
@@ -1931,7 +1933,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       />
                       <div>
                         <div className="text-sm font-semibold flex items-center gap-2">
-                          <span>Third-party app sync (Fever API)</span>
+                          <span>Third-party app sync (Google Reader &amp; Fever API)</span>
                           {fever?.allowed && fever.enabled && (
                             <span
                               className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
@@ -1945,7 +1947,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           )}
                         </div>
                         <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                          Connect NetNewsWire, Reeder, Unread, or FeedMe
+                          Connect NetNewsWire, Reeder, Unread, FeedMe, ReadYou, or NewsFlash
                         </div>
                       </div>
                     </div>
@@ -1969,7 +1971,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <div className="p-5 space-y-3 text-xs">
                     {fever && !fever.allowed && (
                       <div style={{ color: 'var(--text-muted)' }}>
-                        Fever API sync is available on Plus and Pro plans.
+                        Google Reader &amp; Fever API sync are available on Plus and Pro plans.
                       </div>
                     )}
 
@@ -1977,8 +1979,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       <>
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
+                            <div className="text-[11px] flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                              <span>Google Reader API URL</span>
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold"
+                                style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
+                              >
+                                Recommended
+                              </span>
+                            </div>
+                            <div className="font-mono text-xs truncate">
+                              {fever.greaderEndpointUrl || fever.endpointUrl.replace(/\/fever$/, '/greader')}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyValue(
+                                'greader',
+                                fever.greaderEndpointUrl || fever.endpointUrl.replace(/\/fever$/, '/greader')
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-md border text-xs inline-flex items-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
+                            style={{
+                              borderColor: 'var(--border-strong)',
+                              backgroundColor: 'var(--bg-canvas)',
+                            }}
+                          >
+                            {copiedKey === 'greader' ? (
+                              <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>{copiedKey === 'greader' ? 'Copied' : 'Copy'}</span>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
                             <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              Server URL
+                              Fever API URL (legacy)
                             </div>
                             <div className="font-mono text-xs truncate">{fever.endpointUrl}</div>
                           </div>

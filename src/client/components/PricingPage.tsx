@@ -188,8 +188,8 @@ const COMPARISON_SECTIONS: ComparisonSection[] = [
         pro: true,
       },
       {
-        feature: 'Third-party app sync (Fever API)',
-        detail: 'Use NetNewsWire, Reeder, Unread, or FeedMe with Wellspring',
+        feature: 'Third-party app sync (Google Reader & Fever API)',
+        detail: 'Use NetNewsWire, Reeder, Unread, FeedMe, ReadYou, or NewsFlash with Wellspring',
         free: false,
         plus: true,
         pro: true,

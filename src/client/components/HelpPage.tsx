@@ -63,7 +63,7 @@ const TOPICS: Array<{
   },
   {
     id: 'sync',
-    label: 'Mobile, Offline & Fever',
+    label: 'Mobile, Offline & APIs',
     description: 'PWA install, offline sync & apps',
     Icon: Smartphone,
   },
@@ -421,7 +421,7 @@ export const HelpPage: React.FC<HelpPageProps> = ({
         <article className="space-y-6">
           <div>
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-              Mobile PWA, Offline Reading &amp; Fever API
+              Mobile PWA, Offline Reading &amp; Sync APIs
             </h1>
             <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
               Read on phones, tablets, flights, or in your favorite native RSS client.
@@ -462,14 +462,19 @@ export const HelpPage: React.FC<HelpPageProps> = ({
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
           >
             <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
-              Fever API Sync (Plus &amp; Pro)
+              Google Reader &amp; Fever API Sync (Plus &amp; Pro)
             </h2>
             <p>
-              Connect native RSS apps like <strong style={{ color: 'var(--text-primary)' }}>Reeder</strong>,{' '}
-              <strong style={{ color: 'var(--text-primary)' }}>NetNewsWire</strong>,{' '}
-              <strong style={{ color: 'var(--text-primary)' }}>Unread</strong>, or{' '}
-              <strong style={{ color: 'var(--text-primary)' }}>FeedMe</strong> using the Fever API.
-              Generate your Fever endpoint URL and dedicated sync password in{' '}
+              Connect native RSS apps like <strong style={{ color: 'var(--text-primary)' }}>NetNewsWire</strong>,{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>Reeder</strong>,{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>Unread</strong>,{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>FeedMe</strong>,{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>ReadYou</strong>, or{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>NewsFlash</strong> using the{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>Google Reader API</strong> (recommended —
+              supports full two-way read/star/tag sync, folder editing, and subscribing) or the{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>Fever API</strong>. Generate your dedicated
+              sync password and copy both server URLs in{' '}
               {user && onOpenSettings ? (
                 <button
                   type="button"

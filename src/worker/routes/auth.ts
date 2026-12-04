@@ -348,6 +348,7 @@ authRoutes.get('/fever', requireAuth, async (c) => {
     enabled: Boolean(row?.fever_api_key),
     allowed: getPlanLimits(user.plan).allowFeverApi,
     endpointUrl: `${origin}/api/fever`,
+    greaderEndpointUrl: `${origin}/api/greader`,
     email: user.email,
   });
 });
@@ -375,6 +376,7 @@ authRoutes.post('/fever', requireAuth, async (c) => {
     enabled: true,
     allowed: true,
     endpointUrl: `${origin}/api/fever`,
+    greaderEndpointUrl: `${origin}/api/greader`,
     email: user.email,
     password: rawPassword,
   });
