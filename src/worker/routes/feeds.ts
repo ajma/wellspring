@@ -941,15 +941,15 @@ feedRoutes.post('/opml/import', async (c) => {
     )
       .bind(user.id)
       .all<{ url: string }>(),
-    c.env.DB.prepare('SELECT id, name FROM folders WHERE user_id = ?')
+    c.env.DB.prepare('SELECT id, name, icon FROM folders WHERE user_id = ?')
       .bind(user.id)
-      .all<{ id: string; name: string }>(),
+      .all<{ id: string; name: string; icon: string | null }>(),
   ]);
 
   const subscribedUrls = new Set((existingSubsRes.results ?? []).map((r) => r.url));
   let currentSubCount = subscribedUrls.size;
-  const folderCache = new Map<string, string>(
-    (existingFoldersRes.results ?? []).map((f) => [f.name, f.id])
+  const folderCache = new Map<string, { id: string; icon: string | null }>(
+    (existingFoldersRes.results ?? []).map((f) => [f.name, { id: f.id, icon: f.icon || null }])
   );
   let currentFolderCount = folderCache.size;
 
@@ -974,17 +974,24 @@ feedRoutes.post('/opml/import', async (c) => {
     let folderId: string | null = null;
     if (entry.folder) {
       const folderName = entry.folder.trim();
-      const existingFolderId = folderCache.get(folderName);
-      if (existingFolderId) {
-        folderId = existingFolderId;
+      const folderIcon = sanitizeFolderIcon(entry.folderIcon);
+      const existingFolder = folderCache.get(folderName);
+      if (existingFolder) {
+        folderId = existingFolder.id;
+        if (!existingFolder.icon && folderIcon) {
+          await c.env.DB.prepare('UPDATE folders SET icon = ? WHERE id = ? AND user_id = ?')
+            .bind(folderIcon, existingFolder.id, user.id)
+            .run();
+          existingFolder.icon = folderIcon;
+        }
       } else if (limits.maxFolders === null || currentFolderCount < limits.maxFolders) {
         const newFolderId = generateId();
         await c.env.DB.prepare(
-          'INSERT INTO folders (id, user_id, name, sort_order, collapsed, created_at) VALUES (?, ?, ?, 0, 0, ?)'
+          'INSERT INTO folders (id, user_id, name, icon, sort_order, collapsed, created_at) VALUES (?, ?, ?, ?, 0, 0, ?)'
         )
-          .bind(newFolderId, user.id, folderName, now)
+          .bind(newFolderId, user.id, folderName, folderIcon, now)
           .run();
-        folderCache.set(folderName, newFolderId);
+        folderCache.set(folderName, { id: newFolderId, icon: folderIcon });
         currentFolderCount++;
         folderId = newFolderId;
       }

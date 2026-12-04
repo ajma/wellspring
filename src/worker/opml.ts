@@ -1,10 +1,72 @@
 import { XMLParser } from 'fast-xml-parser';
+import { sanitizeFolderIcon } from '../shared/types';
 
 export interface OpmlEntry {
   title: string;
   xmlUrl: string;
   htmlUrl: string | null;
   folder: string | null;
+  folderIcon: string | null;
+}
+
+const graphemeSegmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+/**
+ * Returns true when a single Unicode grapheme cluster represents a visual emoji
+ * (pictographic emoji incl. VS16/skin-tone/ZWJ sequences, regional indicator flags,
+ * or keycap sequences — while excluding plain ASCII digits/symbols and bare ©/®/™).
+ */
+function isEmojiGrapheme(grapheme: string): boolean {
+  if (!grapheme) return false;
+  if (/^\p{Emoji_Presentation}/u.test(grapheme)) return true;
+  if (/\p{Extended_Pictographic}/u.test(grapheme)) {
+    if (/^[©®™]$/u.test(grapheme)) return false;
+    return true;
+  }
+  if (/^\p{Regional_Indicator}{2}$/u.test(grapheme)) return true;
+  if (/^[0-9#*]\uFE0F?\u20E3$/u.test(grapheme)) return true;
+  return false;
+}
+
+/**
+ * If a folder name starts with a single leading emoji (and is NOT immediately
+ * followed by a second emoji, ignoring whitespace), extracts that emoji as the
+ * folder icon and returns the remaining trimmed name.
+ */
+export function extractLeadingFolderEmoji(rawFolder: string): {
+  name: string;
+  icon: string | null;
+} {
+  const trimmed = rawFolder.trim();
+  if (!trimmed) return { name: '', icon: null };
+
+  const segments = Array.from(graphemeSegmenter.segment(trimmed), (s) => s.segment);
+  if (segments.length < 2) {
+    return { name: trimmed, icon: null };
+  }
+
+  const first = segments[0];
+  if (!isEmojiGrapheme(first)) {
+    return { name: trimmed, icon: null };
+  }
+
+  let nextIdx = 1;
+  while (nextIdx < segments.length && /^\s+$/u.test(segments[nextIdx])) {
+    nextIdx++;
+  }
+
+  // Emoji-only folder name or followed by a second emoji -> leave untouched
+  if (nextIdx >= segments.length || isEmojiGrapheme(segments[nextIdx])) {
+    return { name: trimmed, icon: null };
+  }
+
+  const restName = segments.slice(nextIdx).join('').trim();
+  const icon = sanitizeFolderIcon(first);
+  if (!restName || !icon) {
+    return { name: trimmed, icon: null };
+  }
+
+  return { name: restName, icon };
 }
 
 const opmlParser = new XMLParser({
@@ -27,7 +89,10 @@ export function parseOpml(xml: string): OpmlEntry[] {
   const results: OpmlEntry[] = [];
   const seen = new Set<string>();
 
-  const walk = (nodes: unknown[], currentFolder: string | null) => {
+  const walk = (
+    nodes: unknown[],
+    currentFolder: { name: string; icon: string | null } | null
+  ) => {
     for (const node of nodes) {
       if (!node || typeof node !== 'object') continue;
       const rec = node as Record<string, unknown>;
@@ -43,11 +108,13 @@ export function parseOpml(xml: string): OpmlEntry[] {
             title: title || xmlUrl,
             xmlUrl,
             htmlUrl,
-            folder: currentFolder,
+            folder: currentFolder?.name ?? null,
+            folderIcon: currentFolder?.icon ?? null,
           });
         }
       } else if (children.length > 0) {
-        walk(children, title || currentFolder);
+        const nextFolder = title ? extractLeadingFolderEmoji(title) : currentFolder;
+        walk(children, nextFolder && nextFolder.name ? nextFolder : currentFolder);
       }
     }
   };
