@@ -57,6 +57,7 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
 
   // Jump & Quick Access
   { keys: ['⌘/Ctrl', 'k'], description: 'Open search & quick actions', category: 'Jump & Quick Access' },
+  { keys: ['⌘/Ctrl', ','], description: 'Open or close Settings', category: 'Jump & Quick Access' },
   { keys: ['/'], description: 'Open search & quick actions', category: 'Jump & Quick Access' },
   { keys: ['.'], description: 'Open search & quick actions', category: 'Jump & Quick Access' },
   { keys: ['g', 'then', 'a'], description: 'Go to All Articles', category: 'Jump & Quick Access' },
@@ -69,6 +70,13 @@ export const KEYBOARD_SHORTCUTS: ShortcutDefinition[] = [
   { keys: ['a'], description: 'Add feed / subscribe', category: 'Jump & Quick Access' },
   { keys: ['?', '/', 'h'], description: 'Open this keyboard shortcuts guide', category: 'Jump & Quick Access' },
 ];
+
+export function isOpenSettingsShortcut(
+  e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'key' | 'code'>
+): boolean {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return false;
+  return e.key === ',' || e.code === 'Comma';
+}
 
 export const VIEW_LABELS: Record<string, { label: string; key: string; description: string }> = {
   list: { label: 'List', key: '1', description: 'Compact rows with inline article expansion' },
