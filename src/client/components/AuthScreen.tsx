@@ -153,15 +153,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       ? "Enter your account email and we'll send you a single-use reset link."
       : 'Enter a new password (at least 8 characters) to sign back in.';
 
+  const twilightKbdStyle: React.CSSProperties = {
+    backgroundColor: 'var(--shell-rail-active)',
+    borderColor: 'var(--shell-rail-border)',
+    color: 'var(--shell-rail-text)',
+  };
+
   return (
     <div
-      className="min-h-screen flex flex-col lg:flex-row"
+      className="min-h-[100dvh] flex flex-col lg:flex-row"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
-      {/* Left editorial value panel */}
+      {/* Left editorial value panel (Twilight Outer Frame) */}
       <div
         className="lg:w-[48%] p-8 lg:p-14 flex flex-col justify-between border-b lg:border-b-0 lg:border-r"
-        style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+        style={{
+          backgroundColor: 'var(--shell-frame-bg)',
+          backgroundImage: 'var(--shell-frame-bg-image)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-text)',
+        }}
       >
         <div className="flex items-center justify-between gap-4">
           <a
@@ -172,17 +183,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 onOpenHome();
               }
             }}
-            className="flex items-center gap-2.5"
+            className="flex items-center gap-2.5 whitespace-nowrap"
+            style={{ color: 'var(--shell-rail-text)' }}
           >
             <div
-              className="w-8 h-8 rounded-md flex items-center justify-center text-white"
-              style={{ backgroundColor: 'var(--accent)' }}
+              className="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--shell-brand-bg)',
+                color: 'var(--shell-brand-text)',
+              }}
             >
               <Rss className="w-[18px] h-[18px]" />
             </div>
             <span className="font-semibold text-base tracking-tight">Wellspring Reader</span>
           </a>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 shrink-0">
             {onOpenHome && (
               <a
                 href="/"
@@ -190,8 +205,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   e.preventDefault();
                   onOpenHome();
                 }}
-                className="text-xs font-medium px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
-                style={{ color: 'var(--text-secondary)' }}
+                className="touch-action-btn text-xs font-medium px-2.5 py-1.5 rounded-lg hover:bg-[var(--shell-rail-hover)] transition-colors whitespace-nowrap"
+                style={{ color: 'var(--shell-rail-muted)' }}
               >
                 Home
               </a>
@@ -202,8 +217,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 e.preventDefault();
                 onOpenPricing();
               }}
-              className="text-xs font-medium px-2.5 py-1.5 rounded-md hover:bg-[var(--bg-hover)] transition-colors"
-              style={{ color: 'var(--text-secondary)' }}
+              className="touch-action-btn text-xs font-medium px-2.5 py-1.5 rounded-lg hover:bg-[var(--shell-rail-hover)] transition-colors whitespace-nowrap"
+              style={{ color: 'var(--shell-rail-muted)' }}
             >
               Pricing
             </a>
@@ -214,50 +229,61 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           <h1 className="text-3xl lg:text-4xl font-semibold tracking-tight leading-tight">
             Read the open web at keyboard speed.
           </h1>
-          <p className="mt-4 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            A calm, high-density RSS reader with five reading layouts and
-            muscle-memory keyboard workflow, backed by Cloudflare Workers and D1.
+          <p className="mt-4 text-sm leading-relaxed" style={{ color: 'var(--shell-rail-muted)' }}>
+            A calm, high-density RSS reader with five reading layouts, keyboard triage, and
+            two-way sync across your devices.
           </p>
 
           <div className="mt-8 space-y-4">
             <div className="flex items-start gap-3">
-              <Layers className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <Layers
+                className="w-4 h-4 mt-0.5 shrink-0"
+                style={{ color: 'var(--shell-sidebar-accent)' }}
+              />
               <div>
                 <div className="text-sm font-medium">All five layouts, remembered per feed</div>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--shell-rail-muted)' }}>
                   Switch instantly between List
-                  <span className="hidden md:inline"> (<kbd>1</kbd>)</span>, Expanded
-                  <span className="hidden md:inline"> (<kbd>2</kbd>)</span>, Column
-                  <span className="hidden md:inline"> (<kbd>3</kbd>)</span>, Card
-                  <span className="hidden md:inline"> (<kbd>4</kbd>)</span>, and Magazine
-                  <span className="hidden md:inline"> (<kbd>5</kbd>)</span>.
+                  <span className="hidden md:inline"> (<kbd style={twilightKbdStyle}>1</kbd>)</span>, Expanded
+                  <span className="hidden md:inline"> (<kbd style={twilightKbdStyle}>2</kbd>)</span>, Column
+                  <span className="hidden md:inline"> (<kbd style={twilightKbdStyle}>3</kbd>)</span>, Card
+                  <span className="hidden md:inline"> (<kbd style={twilightKbdStyle}>4</kbd>)</span>, and Magazine
+                  <span className="hidden md:inline"> (<kbd style={twilightKbdStyle}>5</kbd>)</span>.
                 </div>
               </div>
             </div>
             <div className="hidden md:flex items-start gap-3">
-              <Keyboard className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <Keyboard
+                className="w-4 h-4 mt-0.5 shrink-0"
+                style={{ color: 'var(--shell-sidebar-accent)' }}
+              />
               <div>
                 <div className="text-sm font-medium">Full keyboard workflow</div>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  Navigate with <kbd>j</kbd>/<kbd>k</kbd>/<kbd>Space</kbd>, load full text with <kbd>w</kbd>,
-                  jump anywhere with <kbd>.</kbd> Quick Access or <kbd>g</kbd> chords.
+                <div className="text-xs mt-0.5" style={{ color: 'var(--shell-rail-muted)' }}>
+                  Navigate with <kbd style={twilightKbdStyle}>j</kbd>/<kbd style={twilightKbdStyle}>k</kbd>/<kbd style={twilightKbdStyle}>Space</kbd>,
+                  load full text with <kbd style={twilightKbdStyle}>w</kbd>, jump anywhere with{' '}
+                  <kbd style={twilightKbdStyle}>.</kbd> Quick Access or <kbd style={twilightKbdStyle}>g</kbd> chords.
                 </div>
               </div>
             </div>
             <div className="flex items-start gap-3">
-              <Sparkles className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <Sparkles
+                className="w-4 h-4 mt-0.5 shrink-0"
+                style={{ color: 'var(--shell-sidebar-accent)' }}
+              />
               <div>
-                <div className="text-sm font-medium">Rules, OPML, tags &amp; scheduled refresh</div>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  Auto-tag, auto-star, or mute noisy keywords while Cloudflare Cron keeps your feeds fresh.
+                <div className="text-sm font-medium">Rules, OPML, tags &amp; automatic refresh</div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--shell-rail-muted)' }}>
+                  Auto-tag, auto-star, or mute noisy keywords while automatic background polling keeps
+                  your feeds fresh.
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <div className="hidden md:block text-xs" style={{ color: 'var(--text-muted)' }}>
-          Press <kbd>?</kbd> anytime after signing in to open the full shortcuts guide.
+        <div className="hidden md:block text-xs" style={{ color: 'var(--shell-rail-muted)' }}>
+          Press <kbd style={twilightKbdStyle}>?</kbd> anytime after signing in to open the full shortcuts guide.
         </div>
       </div>
 

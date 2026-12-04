@@ -28,43 +28,52 @@ export const LegalPage: React.FC<LegalPageProps> = ({
 
   return (
     <div
-      className="min-h-screen flex flex-col"
+      className="min-h-[100dvh] flex flex-col"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
-      {/* Top Bar */}
+      {/* Top Bar (Twilight Outer Frame) */}
       <header
-        className="sticky top-0 z-20 border-b backdrop-blur-md"
+        className="sticky top-0 z-20 border-b"
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 90%, transparent)',
-          borderColor: 'var(--border)',
+          backgroundColor: 'var(--shell-frame-bg)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-text)',
         }}
       >
-        <div className="max-w-4xl mx-auto px-5 sm:px-8 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-4xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
           <a
             href="/"
             onClick={(e) => {
               e.preventDefault();
               onBack();
             }}
-            className="flex items-center gap-2.5 min-w-0"
+            className="flex items-center gap-2.5 min-w-0 whitespace-nowrap"
+            style={{ color: 'var(--shell-rail-text)' }}
           >
             <div
-              className="w-7 h-7 rounded-md flex items-center justify-center text-white shrink-0"
-              style={{ backgroundColor: 'var(--accent)' }}
+              className="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--shell-brand-bg)',
+                color: 'var(--shell-brand-text)',
+              }}
             >
-              <Rss className="w-4 h-4" />
+              <Rss className="w-[18px] h-[18px]" />
             </div>
             <span className="font-semibold text-sm sm:text-[15px] tracking-tight truncate">
               Wellspring Reader
             </span>
           </a>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onBack}
-              className="touch-action-btn px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+              className="touch-action-btn px-3.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--shell-rail-active)',
+                borderColor: 'var(--shell-rail-border)',
+                color: 'var(--shell-rail-text)',
+              }}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>{user ? 'Back to reader' : 'Back to home'}</span>
@@ -73,33 +82,48 @@ export const LegalPage: React.FC<LegalPageProps> = ({
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-5 sm:px-8 py-10 sm:py-14 space-y-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-6" style={{ borderColor: 'var(--border)' }}>
+      {/* Twilight Title Banner */}
+      <section
+        className="border-b"
+        style={{
+          backgroundColor: 'var(--shell-frame-bg)',
+          backgroundImage: 'var(--shell-frame-bg-image)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-text)',
+        }}
+      >
+        <div className="max-w-4xl w-full mx-auto px-5 sm:px-8 py-9 sm:py-11 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 text-xs font-medium mb-2" style={{ color: 'var(--accent)' }}>
+            <div
+              className="inline-flex items-center gap-2 text-xs font-mono font-medium uppercase tracking-[0.08em] mb-2"
+              style={{ color: 'var(--shell-sidebar-accent)' }}
+            >
               {isPrivacy ? <Shield className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
               <span>{isPrivacy ? 'Privacy & Data Handling' : 'Service Terms'}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
               {isPrivacy ? 'Privacy Policy' : 'Terms of Service'}
             </h1>
-            <p className="mt-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+            <p className="mt-1.5 text-xs" style={{ color: 'var(--shell-rail-muted)' }}>
               Effective {EFFECTIVE_DATE}
             </p>
           </div>
 
           <div
             className="inline-flex p-1 rounded-lg border text-xs font-medium"
-            style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+            style={{
+              backgroundColor: 'var(--shell-rail-hover)',
+              borderColor: 'var(--shell-rail-border)',
+            }}
           >
             <button
               type="button"
               onClick={() => onSelectDoc('privacy')}
-              className="px-3 py-1.5 rounded-md cursor-pointer transition-colors"
+              className="px-3 py-1.5 rounded-md cursor-pointer transition-colors whitespace-nowrap"
               style={{
-                backgroundColor: isPrivacy ? 'var(--bg-canvas)' : 'transparent',
-                color: isPrivacy ? 'var(--text-primary)' : 'var(--text-muted)',
+                backgroundColor: isPrivacy ? 'var(--shell-brand-bg)' : 'transparent',
+                color: isPrivacy ? 'var(--shell-brand-text)' : 'var(--shell-rail-muted)',
+                fontWeight: isPrivacy ? 600 : 500,
               }}
             >
               Privacy Policy
@@ -107,16 +131,21 @@ export const LegalPage: React.FC<LegalPageProps> = ({
             <button
               type="button"
               onClick={() => onSelectDoc('terms')}
-              className="px-3 py-1.5 rounded-md cursor-pointer transition-colors"
+              className="px-3 py-1.5 rounded-md cursor-pointer transition-colors whitespace-nowrap"
               style={{
-                backgroundColor: !isPrivacy ? 'var(--bg-canvas)' : 'transparent',
-                color: !isPrivacy ? 'var(--text-primary)' : 'var(--text-muted)',
+                backgroundColor: !isPrivacy ? 'var(--shell-brand-bg)' : 'transparent',
+                color: !isPrivacy ? 'var(--shell-brand-text)' : 'var(--shell-rail-muted)',
+                fontWeight: !isPrivacy ? 600 : 500,
               }}
             >
               Terms of Service
             </button>
           </div>
         </div>
+      </section>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-4xl w-full mx-auto px-5 sm:px-8 py-10 sm:py-12">
 
         {isPrivacy ? (
           <article className="space-y-7 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
@@ -375,7 +404,12 @@ export const LegalPage: React.FC<LegalPageProps> = ({
 
       <footer
         className="border-t py-6 text-xs"
-        style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+        style={{
+          backgroundColor: 'var(--shell-frame-bg)',
+          backgroundImage: 'var(--shell-frame-bg-image)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-muted)',
+        }}
       >
         <div className="max-w-4xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
           <span>Wellspring Reader</span>

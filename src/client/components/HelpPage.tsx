@@ -764,41 +764,46 @@ export const HelpPage: React.FC<HelpPageProps> = ({
   // Standalone public mode (signed out)
   return (
     <div
-      className="min-h-screen flex flex-col"
+      className="min-h-[100dvh] flex flex-col"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
       <header
-        className="sticky top-0 z-20 border-b backdrop-blur-md"
+        className="sticky top-0 z-20 border-b"
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 90%, transparent)',
-          borderColor: 'var(--border)',
+          backgroundColor: 'var(--shell-frame-bg)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-text)',
         }}
       >
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
           <a
             href="/"
             onClick={(e) => {
               e.preventDefault();
               onBack();
             }}
-            className="flex items-center gap-2.5 min-w-0"
+            className="flex items-center gap-2.5 min-w-0 whitespace-nowrap"
+            style={{ color: 'var(--shell-rail-text)' }}
           >
             <div
-              className="w-7 h-7 rounded-md flex items-center justify-center text-white shrink-0"
-              style={{ backgroundColor: 'var(--accent)' }}
+              className="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--shell-brand-bg)',
+                color: 'var(--shell-brand-text)',
+              }}
             >
-              <Rss className="w-4 h-4" />
+              <Rss className="w-[18px] h-[18px]" />
             </div>
             <span className="font-semibold text-sm sm:text-[15px] tracking-tight truncate">
               Wellspring Help Center
             </span>
           </a>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <a
               href={`mailto:${supportEmail}`}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)]"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium hover:bg-[var(--shell-rail-hover)] transition-colors whitespace-nowrap"
+              style={{ borderColor: 'var(--shell-rail-border)', color: 'var(--shell-rail-muted)' }}
             >
               <Mail className="w-3.5 h-3.5" />
               <span>Contact support</span>
@@ -806,8 +811,12 @@ export const HelpPage: React.FC<HelpPageProps> = ({
             <button
               type="button"
               onClick={onBack}
-              className="touch-action-btn px-3 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+              className="touch-action-btn px-3.5 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--shell-rail-active)',
+                borderColor: 'var(--shell-rail-border)',
+                color: 'var(--shell-rail-text)',
+              }}
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to home</span>
@@ -816,18 +825,37 @@ export const HelpPage: React.FC<HelpPageProps> = ({
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-8 sm:py-12">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <aside className="lg:col-span-3 lg:sticky lg:top-20 space-y-2">
-            <div
-              className="hidden lg:flex items-center gap-2 px-3 pb-2 text-xs font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <HelpCircle className="w-3.5 h-3.5" />
-              <span>Help Topics</span>
-            </div>
+      {/* Twilight Banner */}
+      <section
+        className="border-b"
+        style={{
+          backgroundColor: 'var(--shell-frame-bg)',
+          backgroundImage: 'var(--shell-frame-bg-image)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-text)',
+        }}
+      >
+        <div className="max-w-6xl mx-auto px-5 sm:px-8 py-8 sm:py-10">
+          <div
+            className="text-[11px] font-mono font-medium uppercase tracking-[0.12em] mb-2"
+            style={{ color: 'var(--shell-sidebar-accent)' }}
+          >
+            Help Center
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
+            Guides, shortcuts &amp; sync setup
+          </h1>
+          <p className="mt-1.5 text-sm sm:text-base max-w-2xl" style={{ color: 'var(--shell-rail-muted)' }}>
+            Everything you need to set up feeds, OPML, rules, and third-party RSS apps.
+          </p>
+        </div>
+      </section>
 
-            <nav className="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-8 sm:py-10">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <aside className="lg:col-span-3 lg:sticky lg:top-20">
+            {/* Mobile/tablet horizontal pills on light canvas */}
+            <nav className="flex lg:hidden gap-1.5 overflow-x-auto pb-2" aria-label="Help topics">
               {TOPICS.map((item) => {
                 const active = topic === item.id;
                 return (
@@ -835,7 +863,7 @@ export const HelpPage: React.FC<HelpPageProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => selectTopic(item.id)}
-                    className="touch-action-btn text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer shrink-0 lg:w-full flex items-start gap-2.5"
+                    className="touch-action-btn text-left px-3 py-2 rounded-lg border transition-colors cursor-pointer shrink-0 flex items-center gap-2 whitespace-nowrap"
                     style={{
                       backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-surface)',
                       borderColor: active ? 'var(--accent)' : 'var(--border)',
@@ -843,41 +871,95 @@ export const HelpPage: React.FC<HelpPageProps> = ({
                     }}
                   >
                     <item.Icon
-                      className="w-4 h-4 mt-0.5 shrink-0"
+                      className="w-4 h-4 shrink-0"
                       style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
                     />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold whitespace-nowrap lg:whitespace-normal">
-                        {item.label}
-                      </div>
-                      <div
-                        className="hidden lg:block text-[11px] mt-0.5"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        {item.description}
-                      </div>
-                    </div>
+                    <span className="text-xs font-semibold">{item.label}</span>
                   </button>
                 );
               })}
             </nav>
 
+            {/* Desktop Twilight Sidebar panel */}
             <div
-              className="hidden lg:block mt-4 rounded-xl border p-4 space-y-2 text-xs"
-              style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+              className="hidden lg:block rounded-xl border p-3 space-y-2"
+              style={{
+                backgroundColor: 'var(--shell-sidebar-bg)',
+                borderColor: 'var(--shell-sidebar-border)',
+                color: 'var(--shell-sidebar-text-primary)',
+              }}
             >
-              <div className="font-semibold">Still need help?</div>
-              <p className="leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                Email us anytime and we’ll reply directly to your inbox.
-              </p>
-              <a
-                href={`mailto:${supportEmail}`}
-                className="inline-flex items-center gap-1.5 font-medium underline underline-offset-2"
-                style={{ color: 'var(--accent)' }}
+              <div
+                className="flex items-center gap-2 px-2.5 pt-1 pb-1.5 text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--shell-sidebar-text-muted)' }}
               >
-                <Mail className="w-3.5 h-3.5" />
-                <span>{supportEmail}</span>
-              </a>
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Help Topics</span>
+              </div>
+
+              <nav className="flex flex-col gap-1" aria-label="Help topics">
+                {TOPICS.map((item) => {
+                  const active = topic === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectTopic(item.id)}
+                      className={`w-full text-left px-3 py-2 rounded-lg transition-colors cursor-pointer flex items-start gap-2.5 ${
+                        active ? '' : 'hover:bg-[var(--shell-sidebar-hover)]'
+                      }`}
+                      style={{
+                        backgroundColor: active ? 'var(--shell-sidebar-selected-bg)' : 'transparent',
+                        color: active
+                          ? 'var(--shell-sidebar-selected-text)'
+                          : 'var(--shell-sidebar-text-secondary)',
+                      }}
+                    >
+                      <item.Icon
+                        className="w-4 h-4 mt-0.5 shrink-0"
+                        style={{
+                          color: active
+                            ? 'var(--shell-sidebar-selected-text)'
+                            : 'var(--shell-sidebar-text-muted)',
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold">{item.label}</div>
+                        <div
+                          className={`text-[11px] mt-0.5 ${active ? 'opacity-80' : ''}`}
+                          style={{
+                            color: active
+                              ? 'var(--shell-sidebar-selected-text)'
+                              : 'var(--shell-sidebar-text-muted)',
+                          }}
+                        >
+                          {item.description}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div
+                className="pt-3 mt-2 border-t px-2.5 pb-1 space-y-1.5 text-xs"
+                style={{ borderColor: 'var(--shell-sidebar-border)' }}
+              >
+                <div className="font-semibold" style={{ color: 'var(--shell-sidebar-text-primary)' }}>
+                  Still need help?
+                </div>
+                <p className="leading-relaxed" style={{ color: 'var(--shell-sidebar-text-muted)' }}>
+                  Email us anytime and we’ll reply directly to your inbox.
+                </p>
+                <a
+                  href={`mailto:${supportEmail}`}
+                  className="inline-flex items-center gap-1.5 font-medium underline underline-offset-2"
+                  style={{ color: 'var(--shell-sidebar-accent)' }}
+                >
+                  <Mail className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{supportEmail}</span>
+                </a>
+              </div>
             </div>
           </aside>
 
@@ -887,7 +969,12 @@ export const HelpPage: React.FC<HelpPageProps> = ({
 
       <footer
         className="border-t py-6 text-xs"
-        style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+        style={{
+          backgroundColor: 'var(--shell-frame-bg)',
+          backgroundImage: 'var(--shell-frame-bg-image)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-muted)',
+        }}
       >
         <div className="max-w-6xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
           <span>Wellspring Reader</span>

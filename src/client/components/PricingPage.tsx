@@ -312,39 +312,48 @@ export const PricingPage: React.FC<PricingPageProps> = ({
 
   return (
     <div
-      className="min-h-screen overflow-y-auto"
+      className="min-h-[100dvh] flex flex-col overflow-y-auto"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
-      {/* Top navigation bar */}
+      {/* Top navigation bar (Twilight Outer Frame) */}
       <header
-        className="sticky top-0 z-20 border-b backdrop-blur-md"
+        className="sticky top-0 z-20 border-b"
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 88%, transparent)',
-          borderColor: 'var(--border)',
+          backgroundColor: 'var(--shell-frame-bg)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-text)',
         }}
       >
-        <div className="max-w-5xl mx-auto px-5 sm:px-8 h-14 flex items-center justify-between gap-4">
+        <div className="max-w-5xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => (user ? onBackToReader() : onGoToHome ? onGoToHome() : onGoToAuth('login'))}
-            className="flex items-center gap-2.5 cursor-pointer"
+            className="flex items-center gap-2.5 cursor-pointer whitespace-nowrap"
+            style={{ color: 'var(--shell-rail-text)' }}
           >
             <div
-              className="w-7 h-7 rounded-md flex items-center justify-center text-white"
-              style={{ backgroundColor: 'var(--accent)' }}
+              className="w-8 h-8 rounded-md flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--shell-brand-bg)',
+                color: 'var(--shell-brand-text)',
+              }}
             >
-              <Rss className="w-4 h-4" />
+              <Rss className="w-[18px] h-[18px]" />
             </div>
             <span className="font-semibold text-[15px] tracking-tight">Wellspring Reader</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             {user ? (
               <button
                 type="button"
                 onClick={onBackToReader}
-                className="px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium border inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
+                className="touch-action-btn px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium border inline-flex items-center gap-1.5 cursor-pointer transition-opacity hover:opacity-90 whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--shell-rail-active)',
+                  borderColor: 'var(--shell-rail-border)',
+                  color: 'var(--shell-rail-text)',
+                }}
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back to reader</span>
@@ -354,18 +363,21 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                 <button
                   type="button"
                   onClick={() => onGoToAuth('login')}
-                  className="px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                  style={{ color: 'var(--text-secondary)' }}
+                  className="touch-action-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium hover:bg-[var(--shell-rail-hover)] cursor-pointer transition-colors whitespace-nowrap"
+                  style={{ color: 'var(--shell-rail-muted)' }}
                 >
                   Sign in
                 </button>
                 <button
                   type="button"
                   onClick={() => onGoToAuth('register')}
-                  className="px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-medium text-white cursor-pointer transition-opacity hover:opacity-90"
-                  style={{ backgroundColor: 'var(--accent)' }}
+                  className="touch-action-btn px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-opacity hover:opacity-90 active:scale-[0.98] whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--shell-brand-bg)',
+                    color: 'var(--shell-brand-text)',
+                  }}
                 >
-                  Get started free
+                  Start free
                 </button>
               </>
             )}
@@ -373,23 +385,41 @@ export const PricingPage: React.FC<PricingPageProps> = ({
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-5 sm:px-8 py-12 sm:py-16">
-        {/* Hero */}
-        <section className="max-w-2xl mx-auto text-center">
-          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight leading-tight">
-            Simple pricing for reading the open web.
-          </h1>
-          <p
-            className="mt-3.5 text-sm sm:text-base leading-relaxed"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Every plan includes all five layouts, keyboard navigation, and zero ads. Upgrade when
-            you want more feeds, full-archive search, and automation.
-          </p>
-        </section>
+      {/* Twilight Hero Band */}
+      <section
+        className="border-b"
+        style={{
+          backgroundColor: 'var(--shell-frame-bg)',
+          backgroundImage: 'var(--shell-frame-bg-image)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-text)',
+        }}
+      >
+        <div className="max-w-5xl mx-auto px-5 sm:px-8 py-12 sm:py-14">
+          <div className="max-w-2xl mx-auto text-center">
+            <div
+              className="text-[11px] font-mono font-medium uppercase tracking-[0.12em] mb-3"
+              style={{ color: 'var(--shell-sidebar-accent)' }}
+            >
+              Annual plans · Ad-free on every tier
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight leading-tight">
+              Simple pricing for reading the open web.
+            </h1>
+            <p
+              className="mt-3.5 text-sm sm:text-base leading-relaxed"
+              style={{ color: 'var(--shell-rail-muted)' }}
+            >
+              Every plan includes all five layouts, keyboard navigation, OPML export, and zero
+              ads. Upgrade when you want more feeds, lasting archives, and app sync.
+            </p>
+          </div>
+        </div>
+      </section>
 
+      <main className="flex-1 w-full max-w-5xl mx-auto px-5 sm:px-8 py-12 sm:py-14">
         {/* Tier cards */}
-        <section className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-5 items-stretch">
           {/* Free */}
           <div
             className="rounded-xl border p-6 flex flex-col justify-between"
@@ -444,7 +474,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               className="mt-7 w-full py-2.5 px-4 rounded-lg text-sm font-medium border transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
             >
-              {user ? 'Open reader' : 'Start reading free'}
+              {user ? 'Open reader' : 'Start free'}
             </button>
           </div>
 
@@ -454,7 +484,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--accent)',
-              boxShadow: '0 12px 32px -16px rgba(26, 86, 219, 0.28)',
+              boxShadow: 'var(--shadow-modal)',
             }}
           >
             <div>
@@ -493,9 +523,9 @@ export const PricingPage: React.FC<PricingPageProps> = ({
 
               <ul className="mt-6 space-y-2.5 text-xs sm:text-[13px]" style={{ color: 'var(--text-secondary)' }}>
                 {[
-                  'Up to 1,000 feeds',
-                  'Unlimited folders & tags',
-                  'Full-text FTS5 search across 1-year archive',
+                  'Up to 1,000 feeds & unlimited folders / tags',
+                  'Google Reader & Fever API sync + offline reading',
+                  'Full-text search across 1-year archive',
                   'Unlimited full-text reading',
                   'Up to 10 automation rules (with regex)',
                   'Faster 15-minute background refresh',
@@ -706,13 +736,20 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             ))}
           </div>
         </section>
+      </main>
 
-        <footer
-          className="mt-16 pt-6 border-t flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
-          style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
-        >
+      <footer
+        className="border-t py-6 text-xs"
+        style={{
+          backgroundColor: 'var(--shell-frame-bg)',
+          backgroundImage: 'var(--shell-frame-bg-image)',
+          borderColor: 'var(--shell-rail-border)',
+          color: 'var(--shell-rail-muted)',
+        }}
+      >
+        <div className="max-w-5xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
           <span>Wellspring Reader — calm, fast RSS for the open web.</span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <span>All plans include full OPML import &amp; export.</span>
             <a
               href="/help"
@@ -751,8 +788,8 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               Terms
             </a>
           </div>
-        </footer>
-      </main>
+        </div>
+      </footer>
     </div>
   );
 };
