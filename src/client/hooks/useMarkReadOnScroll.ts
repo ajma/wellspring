@@ -30,6 +30,8 @@ export function useMarkReadOnScroll({
   // Reset tracked set when the article list resets to a new stream
   const firstId = articles[0]?.id ?? '';
   useEffect(() => {
+    void firstId;
+    void enabled;
     alreadyQueuedRef.current.clear();
   }, [firstId, enabled]);
 

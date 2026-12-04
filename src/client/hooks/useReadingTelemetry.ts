@@ -102,6 +102,10 @@ export function useReadingTelemetry(
     [accumulateElapsed, enabled, flushQueue]
   );
 
+  const targetArticleId = activeTarget?.articleId;
+  const targetFeedId = activeTarget?.feedId;
+  const targetSurface = activeTarget?.surface;
+
   // Track changes to active article
   useEffect(() => {
     if (!enabled) {
@@ -111,12 +115,17 @@ export function useReadingTelemetry(
       return;
     }
 
+    const nextTarget: ActiveReadingTarget | null =
+      targetArticleId && targetFeedId && targetSurface
+        ? { articleId: targetArticleId, feedId: targetFeedId, surface: targetSurface }
+        : null;
+
     const prev = activeRef.current;
     const sameArticle =
       prev &&
-      activeTarget &&
-      prev.articleId === activeTarget.articleId &&
-      prev.surface === activeTarget.surface;
+      nextTarget &&
+      prev.articleId === nextTarget.articleId &&
+      prev.surface === nextTarget.surface;
 
     if (sameArticle) return;
 
@@ -125,20 +134,20 @@ export function useReadingTelemetry(
       commitCurrentReadTime(false);
     }
 
-    activeRef.current = activeTarget;
+    activeRef.current = nextTarget;
     accumulatedMsRef.current = 0;
     lastTickAtRef.current = Date.now();
     lastActivityAtRef.current = Date.now();
 
-    if (activeTarget) {
-      const openKey = `${activeTarget.articleId}:${activeTarget.surface}`;
+    if (nextTarget) {
+      const openKey = `${nextTarget.articleId}:${nextTarget.surface}`;
       if (lastOpenedKeyRef.current !== openKey) {
         lastOpenedKeyRef.current = openKey;
         enqueue({
           eventType: 'article_open',
-          articleId: activeTarget.articleId,
-          feedId: activeTarget.feedId,
-          surface: activeTarget.surface,
+          articleId: nextTarget.articleId,
+          feedId: nextTarget.feedId,
+          surface: nextTarget.surface,
         });
       }
     } else {
@@ -146,9 +155,9 @@ export function useReadingTelemetry(
     }
   }, [
     enabled,
-    activeTarget?.articleId,
-    activeTarget?.feedId,
-    activeTarget?.surface,
+    targetArticleId,
+    targetFeedId,
+    targetSurface,
     commitCurrentReadTime,
     enqueue,
   ]);
