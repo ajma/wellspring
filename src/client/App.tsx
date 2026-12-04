@@ -501,6 +501,7 @@ export const App: React.FC = () => {
   const navigateToStream = useCallback((target: StreamTarget) => {
     setShowPreferences(false);
     setShowDesignSystem(false);
+    setShowHelp(false);
     setProfileHandle(null);
     setUrlViewOverride(null);
     pendingArticleIdRef.current = null;
@@ -2163,6 +2164,8 @@ export const App: React.FC = () => {
     if (
       !user ||
       showPricing ||
+      showHelp ||
+      legalDoc ||
       showAdmin ||
       showPreferences ||
       showDesignSystem ||
@@ -2183,6 +2186,8 @@ export const App: React.FC = () => {
   }, [
     user,
     showPricing,
+    showHelp,
+    legalDoc,
     showAdmin,
     showPreferences,
     showDesignSystem,
@@ -2204,6 +2209,8 @@ export const App: React.FC = () => {
     if (
       demoMode ||
       showPricing ||
+      showHelp ||
+      legalDoc ||
       showAdmin ||
       showPreferences ||
       showDesignSystem ||
@@ -2241,6 +2248,8 @@ export const App: React.FC = () => {
   }, [
     demoMode,
     showPricing,
+    showHelp,
+    legalDoc,
     showAdmin,
     showPreferences,
     showDesignSystem,
@@ -2318,6 +2327,7 @@ export const App: React.FC = () => {
       showRules ||
       showPreferences ||
       showDesignSystem ||
+      showHelp ||
       tagPopoverArticleId ||
       pendingMarkAllConfirm
   );
@@ -3070,6 +3080,7 @@ export const App: React.FC = () => {
   const searchScopeLabel =
     !showPreferences &&
     !showDesignSystem &&
+    !showHelp &&
     !profileHandle &&
     (activeStream.type === 'feed' ||
       activeStream.type === 'folder' ||
@@ -3128,6 +3139,7 @@ export const App: React.FC = () => {
             isSettingsActive={showPreferences}
             isProfileActive={Boolean(profileHandle)}
             isDesignSystemActive={import.meta.env.DEV && showDesignSystem}
+            isHelpActive={showHelp}
             onSelectStream={(target) => navigateToStream(target)}
             onExpandSidebar={() => updatePrefs({ sidebarCollapsed: false })}
             onOpenAddFeed={sidebarProps.onOpenAddFeed}

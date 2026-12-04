@@ -26,6 +26,7 @@ interface NavRailProps {
   isSettingsActive?: boolean;
   isProfileActive?: boolean;
   isDesignSystemActive?: boolean;
+  isHelpActive?: boolean;
   onSelectStream: (target: StreamTarget) => void;
   onExpandSidebar: () => void;
   onOpenAddFeed: () => void;
@@ -57,6 +58,7 @@ export const NavRail: React.FC<NavRailProps> = ({
   isSettingsActive = false,
   isProfileActive = false,
   isDesignSystemActive = false,
+  isHelpActive = false,
   onSelectStream,
   onExpandSidebar,
   onOpenAddFeed,
@@ -96,7 +98,8 @@ export const NavRail: React.FC<NavRailProps> = ({
     };
   }, [accountMenuOpen]);
 
-  const showingStream = !isSettingsActive && !isProfileActive && !isDesignSystemActive;
+  const showingStream =
+    !isSettingsActive && !isProfileActive && !isDesignSystemActive && !isHelpActive;
   const isDashboardActive = showingStream && activeStream.type === 'dashboard';
   const isFeedsActive =
     showingStream &&
