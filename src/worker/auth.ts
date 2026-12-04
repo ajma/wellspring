@@ -10,6 +10,7 @@ import {
   type UserPreferences,
 } from '../shared/types';
 import { DORMANT_USER_THRESHOLD_MS, wakeUserFeeds } from './feeds-service';
+import { sanitizeShellTheme } from '../shared/shell-themes';
 
 const SESSION_COOKIE = 'wellspring_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -84,12 +85,16 @@ export async function verifyPassword(password: string, storedHash: string, store
 }
 
 export function parsePreferences(raw: string | null | undefined): UserPreferences {
-  if (!raw) return { ...DEFAULT_PREFERENCES };
+  if (!raw) return { ...DEFAULT_PREFERENCES, shellTheme: { ...DEFAULT_PREFERENCES.shellTheme } };
   try {
     const parsed = JSON.parse(raw) as Partial<UserPreferences>;
-    return { ...DEFAULT_PREFERENCES, ...parsed };
+    return {
+      ...DEFAULT_PREFERENCES,
+      ...parsed,
+      shellTheme: sanitizeShellTheme(parsed.shellTheme),
+    };
   } catch {
-    return { ...DEFAULT_PREFERENCES };
+    return { ...DEFAULT_PREFERENCES, shellTheme: { ...DEFAULT_PREFERENCES.shellTheme } };
   }
 }
 
@@ -144,7 +149,9 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
   const now = Date.now();
 
   const row = await c.env.DB.prepare(
-    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.is_admin, u.plan, u.plan_status, u.plan_expires_at, u.preferences_json, u.last_active_at, u.created_at
+    `SELECT s.id AS session_id, s.expires_at, u.id, u.email, u.username, u.handle, u.bio,
+            u.profile_public, u.profile_show_blogroll, u.profile_show_starred, u.profile_show_stats,
+            u.is_admin, u.plan, u.plan_status, u.plan_expires_at, u.preferences_json, u.last_active_at, u.created_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.id = ? AND s.expires_at > ?`
@@ -156,6 +163,12 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
       id: string;
       email: string;
       username: string;
+      handle: string | null;
+      bio: string | null;
+      profile_public: number;
+      profile_show_blogroll: number;
+      profile_show_starred: number;
+      profile_show_stats: number;
       is_admin: number;
       plan: string;
       plan_status: string;
@@ -198,6 +211,12 @@ export async function getSessionUser(c: Context<AppContext>): Promise<{ user: Us
       id: row.id,
       email: row.email,
       username: row.username,
+      handle: row.handle ?? null,
+      bio: row.bio ?? null,
+      profilePublic: row.profile_public !== 0,
+      profileShowBlogroll: Boolean(row.profile_show_blogroll),
+      profileShowStarred: Boolean(row.profile_show_starred),
+      profileShowStats: Boolean(row.profile_show_stats),
       isAdmin: Boolean(row.is_admin) || isEmailInAdminAllowlist(row.email, c.env.ADMIN_EMAILS),
       plan: effectivePlan,
       planStatus: normalizePlanStatus(row.plan_status),

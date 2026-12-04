@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
-import { Rss, Keyboard, Layers, Sparkles, ArrowRight } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Rss, Keyboard, Layers, Sparkles, ArrowRight, CheckCircle2, ArrowLeft } from 'lucide-react';
 import type { User } from '../../shared/types';
+import type { AuthPathMode, LegalDoc } from '../utils/router';
 import { api } from '../api';
+import { TurnstileWidget } from './TurnstileWidget';
 
 interface AuthScreenProps {
-  initialMode?: 'login' | 'register';
+  initialMode?: AuthPathMode;
   onAuthenticated: (user: User) => void;
   onOpenPricing: () => void;
   onOpenHome?: () => void;
-  onModeChange?: (mode: 'login' | 'register') => void;
+  onOpenLegal?: (doc: LegalDoc) => void;
+  onModeChange?: (mode: AuthPathMode) => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
@@ -16,31 +19,139 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onAuthenticated,
   onOpenPricing,
   onOpenHome,
+  onOpenLegal,
   onModeChange,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [mode, setMode] = useState<AuthPathMode>(initialMode);
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetToken, setResetToken] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('token') || '';
+  });
   const [error, setError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const [publicSignupsEnabled, setPublicSignupsEnabled] = useState(true);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .authConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setPublicSignupsEnabled(cfg.publicSignupsEnabled);
+        setTurnstileSiteKey(cfg.turnstileSiteKey);
+      })
+      .catch(() => {
+        // Default to open signups without Turnstile if config probe fails
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const switchMode = (nextMode: AuthPathMode) => {
+    setMode(nextMode);
+    setError(null);
+    setInfoMessage(null);
+    onModeChange?.(nextMode);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoMessage(null);
+
+    if (mode === 'forgot') {
+      setLoading(true);
+      try {
+        const res = await api.forgotPassword(email);
+        setInfoMessage(res.message);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to send password reset email.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (mode === 'reset') {
+      if (!resetToken.trim()) {
+        setError('This reset link is missing its token. Request a new password reset email.');
+        return;
+      }
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('New passwords do not match.');
+        return;
+      }
+      setLoading(true);
+      try {
+        const res = await api.resetPassword(resetToken.trim(), password);
+        onAuthenticated(res.user);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to reset password.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (mode === 'register') {
+      if (!publicSignupsEnabled) {
+        setError('New account registrations are currently paused.');
+        return;
+      }
+      if (turnstileSiteKey && !turnstileToken) {
+        setError('Please complete the verification check before creating your account.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const res =
         mode === 'login'
           ? await api.login(email, password)
-          : await api.register(email, username, password);
+          : await api.register(email, username, password, turnstileToken);
       onAuthenticated(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
+      if (mode === 'register' && turnstileSiteKey) {
+        setTurnstileResetNonce((n) => n + 1);
+      }
     } finally {
       setLoading(false);
     }
   };
+
+  const heading =
+    mode === 'login'
+      ? 'Sign in to Wellspring Reader'
+      : mode === 'register'
+      ? 'Create your account'
+      : mode === 'forgot'
+      ? 'Reset your password'
+      : 'Choose a new password';
+
+  const subtitle =
+    mode === 'login'
+      ? 'Welcome back. Pick up right where you left off.'
+      : mode === 'register'
+      ? 'Your feeds, folders, tags, and rules sync to your account.'
+      : mode === 'forgot'
+      ? "Enter your account email and we'll send you a single-use reset link."
+      : 'Enter a new password (at least 8 characters) to sign back in.';
 
   return (
     <div
@@ -154,51 +265,54 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="w-full max-w-sm">
           <div className="mb-6">
-            <h2 className="text-xl font-semibold tracking-tight">
-              {mode === 'login' ? 'Sign in to Wellspring Reader' : 'Create your account'}
-            </h2>
+            <h2 className="text-xl font-semibold tracking-tight">{heading}</h2>
             <p className="text-sm mt-1" style={{ color: 'var(--text-muted)' }}>
-              {mode === 'login'
-                ? 'Welcome back. Pick up right where you left off.'
-                : 'Your feeds, folders, tags, and rules sync to your account.'}
+              {subtitle}
             </p>
           </div>
 
-          <div
-            className="grid grid-cols-2 p-1 rounded-lg mb-6 border"
-            style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setError(null);
-                onModeChange?.('login');
-              }}
-              className="py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer"
+          {(mode === 'login' || mode === 'register') && (
+            <div
+              className="grid grid-cols-2 p-1 rounded-lg mb-6 border"
+              style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+            >
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className="py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: mode === 'login' ? 'var(--bg-canvas)' : 'transparent',
+                  color: mode === 'login' ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode('register')}
+                className="py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: mode === 'register' ? 'var(--bg-canvas)' : 'transparent',
+                  color: mode === 'register' ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
+              >
+                Create account
+              </button>
+            </div>
+          )}
+
+          {mode === 'register' && !publicSignupsEnabled && (
+            <div
+              className="mb-4 text-xs px-3 py-2.5 rounded-md border leading-relaxed"
               style={{
-                backgroundColor: mode === 'login' ? 'var(--bg-canvas)' : 'transparent',
-                color: mode === 'login' ? 'var(--text-primary)' : 'var(--text-muted)',
+                color: 'var(--text-secondary)',
+                borderColor: 'var(--border-strong)',
+                backgroundColor: 'var(--bg-chrome)',
               }}
             >
-              Sign in
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('register');
-                setError(null);
-                onModeChange?.('register');
-              }}
-              className="py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer"
-              style={{
-                backgroundColor: mode === 'register' ? 'var(--bg-canvas)' : 'transparent',
-                color: mode === 'register' ? 'var(--text-primary)' : 'var(--text-muted)',
-              }}
-            >
-              Create account
-            </button>
-          </div>
+              New account registrations are currently paused. Existing accounts can still sign in.
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === 'register' && (
@@ -209,11 +323,115 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <input
                   type="text"
                   required
+                  disabled={!publicSignupsEnabled}
                   minLength={2}
                   maxLength={40}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Alex"
+                  className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:ring-2 disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+            )}
+
+            {(mode === 'login' || mode === 'register' || mode === 'forgot') && (
+              <div>
+                <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  Email address
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoFocus
+                  disabled={mode === 'register' && !publicSignupsEnabled}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:ring-2 disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+            )}
+
+            {mode === 'reset' && !resetToken && (
+              <div>
+                <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  Reset token
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={resetToken}
+                  onChange={(e) => setResetToken(e.target.value)}
+                  placeholder="Paste reset token from your email"
+                  className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:ring-2 font-mono"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+            )}
+
+            {(mode === 'login' || mode === 'register' || mode === 'reset') && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    {mode === 'reset' ? 'New password' : 'Password'}
+                  </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode('forgot')}
+                      className="text-xs hover:underline cursor-pointer"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  disabled={mode === 'register' && !publicSignupsEnabled}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'login' ? 'Your password' : 'At least 8 characters'}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:ring-2 disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+            )}
+
+            {mode === 'reset' && (
+              <div>
+                <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  Confirm new password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your new password"
+                  autoComplete="new-password"
                   className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:ring-2"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
@@ -224,45 +442,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
-                Email address
-              </label>
-              <input
-                type="email"
-                required
-                autoFocus
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:ring-2"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-primary)',
-                }}
+            {mode === 'register' && publicSignupsEnabled && turnstileSiteKey && (
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                action="signup"
+                resetNonce={turnstileResetNonce}
+                onTokenChange={setTurnstileToken}
               />
-            </div>
+            )}
 
-            <div>
-              <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
-                Password
-              </label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'}
-                className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:ring-2"
+            {infoMessage && (
+              <div
+                className="text-xs px-3 py-2.5 rounded-md border flex items-start gap-2 leading-relaxed"
                 style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-primary)',
+                  color: 'var(--accent)',
+                  borderColor: 'var(--accent)',
+                  backgroundColor: 'var(--accent-subtle)',
                 }}
-              />
-            </div>
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{infoMessage}</span>
+              </div>
+            )}
 
             {error && (
               <div
@@ -279,13 +480,67 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || (mode === 'register' && !publicSignupsEnabled)}
               className="w-full py-2.5 px-4 rounded-md text-sm font-medium text-white flex items-center justify-center gap-2 transition-opacity disabled:opacity-60 cursor-pointer"
               style={{ backgroundColor: 'var(--accent)' }}
             >
-              <span>{loading ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</span>
+              <span>
+                {loading
+                  ? 'Please wait…'
+                  : mode === 'login'
+                  ? 'Sign in'
+                  : mode === 'register'
+                  ? 'Create account'
+                  : mode === 'forgot'
+                  ? 'Send reset link'
+                  : 'Update password & sign in'}
+              </span>
               {!loading && <ArrowRight className="w-4 h-4" />}
             </button>
+
+            {(mode === 'forgot' || mode === 'reset') && (
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className="w-full py-2 text-xs font-medium inline-flex items-center justify-center gap-1.5 hover:underline cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to sign in</span>
+              </button>
+            )}
+
+            {mode === 'register' && (
+              <p className="text-[11px] text-center leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                By creating an account, you agree to our{' '}
+                <a
+                  href="/terms"
+                  onClick={(e) => {
+                    if (onOpenLegal) {
+                      e.preventDefault();
+                      onOpenLegal('terms');
+                    }
+                  }}
+                  className="underline underline-offset-2 hover:text-[var(--text-primary)]"
+                >
+                  Terms
+                </a>{' '}
+                and{' '}
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    if (onOpenLegal) {
+                      e.preventDefault();
+                      onOpenLegal('privacy');
+                    }
+                  }}
+                  className="underline underline-offset-2 hover:text-[var(--text-primary)]"
+                >
+                  Privacy Policy
+                </a>
+                .
+              </p>
+            )}
           </form>
         </div>
       </div>
