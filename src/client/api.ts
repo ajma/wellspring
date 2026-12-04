@@ -1,5 +1,16 @@
-import type { AdminAuditLogEntry, AdminAuditNote, AdminOverview, AdminUserRow } from '../shared/admin';
+import type {
+  AdminAuditLogEntry,
+  AdminAuditNote,
+  AdminOverview,
+  AdminUserRow,
+  SupportInboxResponse,
+  SupportMessageItem,
+  SupportTicketDetail,
+  SupportTicketStatus,
+} from '../shared/admin';
+import type { AdminConfigItem } from '../shared/config';
 import type { AdminCostsReport } from '../shared/costs';
+import { DemoReadOnlyError, type DemoStore } from './utils/demo-store';
 import type {
   AdminTelemetryOverview,
   FeedSuggestion,
@@ -10,11 +21,13 @@ import type {
 import type {
   Article,
   FilterMode,
+  NewsletterInbox,
   PlanLimits,
   PlanLimitType,
   PlanStatus,
   PlanTier,
   PlanUsage,
+  PublicUserProfile,
   Rule,
   RuleActions,
   RuleCondition,
@@ -63,7 +76,34 @@ export function isPlanLimitError(err: unknown): err is ApiError {
   return err instanceof ApiError && err.code === 'PLAN_LIMIT_REACHED';
 }
 
+export function isNetworkError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  if (err instanceof ApiError) return false;
+  if (err instanceof TypeError) return true;
+  return false;
+}
+
+let activeDemoStore: DemoStore | null = null;
+
+export function setActiveDemoStore(store: DemoStore | null): void {
+  activeDemoStore = store;
+}
+
+export function isDemoModeActive(): boolean {
+  return activeDemoStore !== null;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (activeDemoStore) {
+    try {
+      return await activeDemoStore.handleRequest<T>(path, init);
+    } catch (err) {
+      if (err instanceof DemoReadOnlyError) {
+        throw new ApiError(err.message, err.status);
+      }
+      throw err;
+    }
+  }
   const res = await fetch(path, {
     credentials: 'same-origin',
     ...init,
@@ -91,16 +131,40 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   // Auth
+  authConfig: () =>
+    request<{ publicSignupsEnabled: boolean; turnstileSiteKey: string | null; supportEmail: string }>(
+      '/api/auth/config'
+    ),
   me: () => request<{ user: User | null; devPlanSwitchEnabled?: boolean }>('/api/auth/me'),
   login: (email: string, password: string) =>
     request<{ user: User; devPlanSwitchEnabled?: boolean }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
-  register: (email: string, username: string, password: string) =>
+  register: (email: string, username: string, password: string, turnstileToken?: string | null) =>
     request<{ user: User; devPlanSwitchEnabled?: boolean }>('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ email, username, password }),
+      body: JSON.stringify({
+        email,
+        username,
+        password,
+        ...(turnstileToken ? { turnstileToken } : {}),
+      }),
+    }),
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; message: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, newPassword: string) =>
+    request<{ ok: boolean; user: User; devPlanSwitchEnabled?: boolean }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, newPassword }),
+    }),
+  deleteAccount: (password: string, confirmText: string) =>
+    request<{ ok: boolean }>('/api/auth/account', {
+      method: 'DELETE',
+      body: JSON.stringify({ password, confirmText }),
     }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
   getUsage: () =>
@@ -121,6 +185,30 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
+  updateProfile: (payload: { username?: string; email?: string; currentPassword?: string }) =>
+    request<{ user: User; feverReset: boolean }>('/api/auth/profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  updatePublicProfile: (payload: {
+    handle?: string | null;
+    bio?: string | null;
+    profilePublic?: boolean;
+    profileShowBlogroll?: boolean;
+    profileShowStarred?: boolean;
+    profileShowStats?: boolean;
+  }) =>
+    request<{ user: User }>('/api/auth/public-profile', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getPublicProfile: (handle: string) =>
+    request<{ profile: PublicUserProfile }>(`/api/u/${encodeURIComponent(handle)}`),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
   getFeverConfig: () =>
     request<{ enabled: boolean; allowed: boolean; endpointUrl: string; email: string }>('/api/auth/fever'),
   enableFeverSync: (password?: string) =>
@@ -135,6 +223,59 @@ export const api = {
     request<{ enabled: boolean }>('/api/auth/fever', {
       method: 'DELETE',
     }),
+
+  // Newsletter-to-RSS Inbox
+  getNewsletters: () =>
+    request<{
+      allowed: boolean;
+      domain: string;
+      inboxes: NewsletterInbox[];
+      devSimulateEnabled?: boolean;
+    }>('/api/newsletters'),
+  createNewsletter: (payload: {
+    label: string;
+    folderId?: string | null;
+    newFolderName?: string | null;
+  }) =>
+    request<{ inbox: NewsletterInbox; sidebar: SidebarSnapshot }>('/api/newsletters', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateNewsletter: (
+    id: string,
+    payload: { label?: string; folderId?: string | null; paused?: boolean }
+  ) =>
+    request<{ inbox: NewsletterInbox | null; sidebar: SidebarSnapshot }>(
+      `/api/newsletters/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+  rotateNewsletter: (id: string) =>
+    request<{ inbox: NewsletterInbox | null; sidebar: SidebarSnapshot }>(
+      `/api/newsletters/${encodeURIComponent(id)}/rotate`,
+      { method: 'POST' }
+    ),
+  sendTestNewsletter: (
+    id: string,
+    payload?: { fromName?: string; fromEmail?: string; subject?: string; html?: string; text?: string }
+  ) =>
+    request<{
+      ok: boolean;
+      articleId: string | null;
+      title: string | null;
+      inbox: NewsletterInbox | null;
+      sidebar: SidebarSnapshot;
+    }>(`/api/newsletters/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  deleteNewsletter: (id: string) =>
+    request<{ ok: boolean; sidebar: SidebarSnapshot }>(
+      `/api/newsletters/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
 
   // Sidebar & Feeds
   getSidebar: () => request<SidebarSnapshot>('/api/sidebar'),
@@ -206,17 +347,20 @@ export const api = {
     request<{ sidebar: SidebarSnapshot }>(`/api/subscriptions/${subId}`, { method: 'DELETE' }),
 
   // Folders
-  createFolder: (name: string) =>
+  createFolder: (name: string, icon?: string | null) =>
     request<{ id: string; sidebar: SidebarSnapshot }>('/api/folders', {
       method: 'POST',
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, icon: icon ?? null }),
     }),
   reorderFolders: (folderIds: string[]) =>
     request<{ sidebar: SidebarSnapshot }>('/api/folders/reorder', {
       method: 'POST',
       body: JSON.stringify({ folderIds }),
     }),
-  updateFolder: (folderId: string, patch: { name?: string; collapsed?: boolean; viewMode?: ViewMode | null }) =>
+  updateFolder: (
+    folderId: string,
+    patch: { name?: string; icon?: string | null; collapsed?: boolean; viewMode?: ViewMode | null }
+  ) =>
     request<{ sidebar: SidebarSnapshot }>(`/api/folders/${folderId}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
@@ -246,6 +390,7 @@ export const api = {
     limit?: number;
     cursor?: string | null;
     offset?: number;
+    includeContent?: boolean;
   }) => {
     const sp = new URLSearchParams();
     sp.set('streamType', params.stream.type);
@@ -256,40 +401,54 @@ export const api = {
     if (params.limit) sp.set('limit', String(params.limit));
     if (params.cursor) sp.set('cursor', params.cursor);
     else if (params.offset) sp.set('offset', String(params.offset));
+    if (params.includeContent === false) sp.set('includeContent', '0');
     return request<{ articles: Article[]; hasMore: boolean; nextCursor: string | null }>(
       `/api/articles?${sp.toString()}`
     );
   },
   getArticleById: (articleId: string) =>
     request<{ article: Article }>(`/api/articles/${encodeURIComponent(articleId)}`),
-  setArticleRead: (articleId: string, isRead: boolean) =>
-    request<{ ok: boolean; isRead: boolean }>(`/api/articles/${articleId}/read`, {
+  getOfflineBundle: () =>
+    request<{ articles: Article[]; syncedAt: number }>('/api/articles/offline-bundle'),
+  setArticleRead: (articleId: string, isRead: boolean, clientUpdatedAt?: number) =>
+    request<{ ok: boolean; isRead: boolean; skippedStale?: boolean }>(`/api/articles/${articleId}/read`, {
       method: 'POST',
-      body: JSON.stringify({ isRead }),
+      body: JSON.stringify({ isRead, ...(clientUpdatedAt ? { clientUpdatedAt } : {}) }),
     }),
-  setArticleStarred: (articleId: string, isStarred: boolean) =>
-    request<{ ok: boolean; isStarred: boolean }>(`/api/articles/${articleId}/star`, {
+  setArticleStarred: (articleId: string, isStarred: boolean, clientUpdatedAt?: number) =>
+    request<{ ok: boolean; isStarred: boolean; skippedStale?: boolean }>(`/api/articles/${articleId}/star`, {
       method: 'POST',
-      body: JSON.stringify({ isStarred }),
+      body: JSON.stringify({ isStarred, ...(clientUpdatedAt ? { clientUpdatedAt } : {}) }),
     }),
-  setArticleReadLater: (articleId: string, isReadLater: boolean) =>
-    request<{ ok: boolean; isReadLater: boolean }>(`/api/articles/${articleId}/read-later`, {
+  setArticleReadLater: (articleId: string, isReadLater: boolean, clientUpdatedAt?: number) =>
+    request<{ ok: boolean; isReadLater: boolean; skippedStale?: boolean }>(`/api/articles/${articleId}/read-later`, {
       method: 'POST',
-      body: JSON.stringify({ isReadLater }),
+      body: JSON.stringify({ isReadLater, ...(clientUpdatedAt ? { clientUpdatedAt } : {}) }),
     }),
-  markBatchRead: (articleIds: string[], isRead = true) =>
+  markBatchRead: (articleIds: string[], isRead = true, clientUpdatedAt?: number) =>
     request<{ ok: boolean; updated: number }>('/api/articles/mark-batch-read', {
       method: 'POST',
-      body: JSON.stringify({ articleIds, isRead }),
+      body: JSON.stringify({ articleIds, isRead, ...(clientUpdatedAt ? { clientUpdatedAt } : {}) }),
     }),
-  markAllRead: (stream: StreamTarget) =>
+  markAllRead: (stream: StreamTarget, olderThanMs?: number, clientUpdatedAt?: number) =>
     request<{ ok: boolean; undo?: MarkAllReadUndoPayload }>('/api/articles/mark-all-read', {
       method: 'POST',
       body: JSON.stringify({
         streamType: stream.type,
         streamId: 'id' in stream ? stream.id : undefined,
+        ...(olderThanMs ? { olderThanMs } : {}),
+        ...(clientUpdatedAt ? { clientUpdatedAt } : {}),
       }),
     }),
+  getUnreadOlderCount: (stream: StreamTarget, olderThanMs?: number) => {
+    const sp = new URLSearchParams();
+    sp.set('streamType', stream.type);
+    if ('id' in stream) sp.set('streamId', stream.id);
+    if (olderThanMs) sp.set('olderThanMs', String(olderThanMs));
+    return request<{ count: number; cutoffMs: number }>(
+      `/api/articles/unread-older-count?${sp.toString()}`
+    );
+  },
   undoMarkAllRead: (undo: MarkAllReadUndoPayload) =>
     request<{ ok: boolean; restoredStatements: number }>('/api/articles/undo-mark-all-read', {
       method: 'POST',
@@ -429,6 +588,59 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ note }),
     }),
+  getAdminConfig: () => request<{ items: AdminConfigItem[] }>('/api/admin/config'),
+  updateAdminConfig: (key: string, payload: { value?: boolean | number | string; reset?: boolean }) =>
+    request<{ item: AdminConfigItem }>(`/api/admin/config/${encodeURIComponent(key)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getAdminSupportTickets: (params?: { status?: SupportTicketStatus | 'all'; q?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.status) sp.set('status', params.status);
+    if (params?.q) sp.set('q', params.q);
+    const qs = sp.toString();
+    return request<SupportInboxResponse>(`/api/admin/support${qs ? `?${qs}` : ''}`);
+  },
+  getAdminSupportTicket: (ticketId: string) =>
+    request<SupportTicketDetail>(`/api/admin/support/${encodeURIComponent(ticketId)}`),
+  replyAdminSupportTicket: (
+    ticketId: string,
+    payload: { bodyText: string; statusAfter?: SupportTicketStatus }
+  ) =>
+    request<{ message: SupportMessageItem; delivered: boolean; devLogged?: boolean; status: SupportTicketStatus }>(
+      `/api/admin/support/${encodeURIComponent(ticketId)}/reply`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  addAdminSupportNote: (ticketId: string, bodyText: string) =>
+    request<{ message: SupportMessageItem }>(`/api/admin/support/${encodeURIComponent(ticketId)}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ bodyText }),
+    }),
+  updateAdminSupportTicket: (ticketId: string, status: SupportTicketStatus) =>
+    request<{ ok: boolean; status: SupportTicketStatus }>(
+      `/api/admin/support/${encodeURIComponent(ticketId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }
+    ),
+  simulateAdminSupportInbound: (payload: {
+    fromEmail: string;
+    fromName?: string;
+    subject: string;
+    bodyText: string;
+    inReplyTo?: string;
+  }) =>
+    request<{ ticketId: string; ticketNumber: number; isNewTicket: boolean }>(
+      '/api/admin/support/simulate',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   // Telemetry & Discover
   sendTelemetryEvents: (events: TelemetryEventInput[]) =>

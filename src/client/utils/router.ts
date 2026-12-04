@@ -10,15 +10,94 @@ export interface ParsedReaderUrl {
   q: string;
 }
 
-export type AdminTab = 'overview' | 'users' | 'feeds' | 'telemetry' | 'costs' | 'audit';
+export type AdminTab = 'overview' | 'users' | 'feeds' | 'telemetry' | 'costs' | 'config' | 'support' | 'audit';
+export type SettingsTab = 'reading' | 'feeds' | 'newsletters' | 'account' | 'plan' | 'sync' | 'data';
+export type DesignSystemTab = 'tokens' | 'typography' | 'icons' | 'controls' | 'components' | 'layout';
 
 const VALID_VIEWS = new Set<ViewMode>(['list', 'expanded', 'column', 'card', 'magazine']);
 const VALID_FILTERS = new Set<FilterMode>(['unread', 'all']);
 const VALID_SORTS = new Set<SortOrder>(['newest', 'oldest']);
-const VALID_ADMIN_TABS = new Set<AdminTab>(['overview', 'users', 'feeds', 'telemetry', 'costs', 'audit']);
+const VALID_ADMIN_TABS = new Set<AdminTab>(['overview', 'users', 'feeds', 'telemetry', 'costs', 'config', 'support', 'audit']);
+const VALID_SETTINGS_TABS = new Set<SettingsTab>([
+  'reading',
+  'feeds',
+  'newsletters',
+  'account',
+  'plan',
+  'sync',
+  'data',
+]);
+const VALID_DESIGN_SYSTEM_TABS = new Set<DesignSystemTab>([
+  'tokens',
+  'typography',
+  'icons',
+  'controls',
+  'components',
+  'layout',
+]);
 
 export function isPricingPath(pathname: string): boolean {
   return (pathname.replace(/\/+$/, '') || '/') === '/pricing';
+}
+
+export function isSettingsPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return (
+    clean === '/settings' ||
+    clean.startsWith('/settings/') ||
+    clean === '/preferences' ||
+    clean.startsWith('/preferences/')
+  );
+}
+
+export function parseSettingsTab(pathname: string): SettingsTab {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  const prefix = clean.startsWith('/settings/')
+    ? '/settings/'
+    : clean.startsWith('/preferences/')
+      ? '/preferences/'
+      : null;
+  if (!prefix) return 'reading';
+  const seg = clean.slice(prefix.length).split('/')[0] as SettingsTab;
+  return VALID_SETTINGS_TABS.has(seg) ? seg : 'reading';
+}
+
+export function buildSettingsUrl(tab: SettingsTab): string {
+  return tab === 'reading' ? '/settings' : `/settings/${tab}`;
+}
+
+export function isDesignSystemPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return clean === '/design-system' || clean.startsWith('/design-system/');
+}
+
+export function parseDesignSystemTab(pathname: string): DesignSystemTab {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (!clean.startsWith('/design-system/')) return 'tokens';
+  const seg = clean.slice('/design-system/'.length).split('/')[0] as DesignSystemTab;
+  return VALID_DESIGN_SYSTEM_TABS.has(seg) ? seg : 'tokens';
+}
+
+export function buildDesignSystemUrl(tab: DesignSystemTab): string {
+  return tab === 'tokens' ? '/design-system' : `/design-system/${tab}`;
+}
+
+export function isProfilePath(pathname: string): boolean {
+  return parseProfileHandle(pathname) !== null;
+}
+
+export function parseProfileHandle(pathname: string): string | null {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (!clean.startsWith('/u/')) return null;
+  const rest = clean.slice('/u/'.length);
+  if (!rest || rest.includes('/')) return null;
+  const decoded = decodeURIComponent(rest).replace(/^@+/, '').trim().toLowerCase();
+  return decoded || null;
+}
+
+export function buildProfileUrl(handle: string): string {
+  const clean = handle.replace(/^@+/, '').trim().toLowerCase();
+  return `/u/${encodeURIComponent(clean)}`;
 }
 
 export function isAdminPath(pathname: string): boolean {
@@ -42,11 +121,60 @@ export function isHomePath(pathname: string): boolean {
   return clean === '/' || clean === '/home';
 }
 
-export function getAuthPathMode(pathname: string): 'login' | 'register' | null {
+export function isDemoPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return clean === '/demo' || clean.startsWith('/demo/');
+}
+
+export type AuthPathMode = 'login' | 'register' | 'forgot' | 'reset';
+export type LegalDoc = 'privacy' | 'terms';
+export type HelpTopic =
+  | 'getting-started'
+  | 'reading'
+  | 'shortcuts'
+  | 'organization'
+  | 'sync'
+  | 'account';
+
+const VALID_HELP_TOPICS = new Set<HelpTopic>([
+  'getting-started',
+  'reading',
+  'shortcuts',
+  'organization',
+  'sync',
+  'account',
+]);
+
+export function getAuthPathMode(pathname: string): AuthPathMode | null {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/login' || clean === '/signin') return 'login';
   if (clean === '/signup' || clean === '/register') return 'register';
+  if (clean === '/forgot-password') return 'forgot';
+  if (clean === '/reset-password') return 'reset';
   return null;
+}
+
+export function getLegalPath(pathname: string): LegalDoc | null {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/privacy') return 'privacy';
+  if (clean === '/terms') return 'terms';
+  return null;
+}
+
+export function isHelpPath(pathname: string): boolean {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  return clean === '/help' || clean.startsWith('/help/');
+}
+
+export function parseHelpTopic(pathname: string): HelpTopic {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (!clean.startsWith('/help/')) return 'getting-started';
+  const seg = clean.slice('/help/'.length).split('/')[0] as HelpTopic;
+  return VALID_HELP_TOPICS.has(seg) ? seg : 'getting-started';
+}
+
+export function buildHelpUrl(topic: HelpTopic): string {
+  return topic === 'getting-started' ? '/help' : `/help/${topic}`;
 }
 
 export function parseReaderUrl(pathname: string, search: string): ParsedReaderUrl {

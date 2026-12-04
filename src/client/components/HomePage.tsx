@@ -8,18 +8,23 @@ import {
   Keyboard,
   LayoutGrid,
   List,
+  Play,
   Rss,
   Smartphone,
   Sparkles,
   X,
 } from 'lucide-react';
 import type { User } from '../../shared/types';
+import type { LegalDoc } from '../utils/router';
 
 interface HomePageProps {
   user: User | null;
   onGoToAuth: (mode: 'login' | 'register') => void;
   onOpenPricing: () => void;
+  onOpenLegal?: (doc: LegalDoc) => void;
+  onOpenHelp?: () => void;
   onOpenReader: () => void;
+  onStartDemo: () => void;
 }
 
 interface DemoArticle {
@@ -324,7 +329,10 @@ export const HomePage: React.FC<HomePageProps> = ({
   user,
   onGoToAuth,
   onOpenPricing,
+  onOpenLegal,
+  onOpenHelp,
   onOpenReader,
+  onStartDemo,
 }) => {
   const handlePrimaryCta = () => {
     if (user) {
@@ -383,6 +391,17 @@ export const HomePage: React.FC<HomePageProps> = ({
               className="hover:text-[var(--text-primary)] transition-colors"
             >
               Pricing
+            </a>
+            <a
+              href="/demo"
+              onClick={(e) => {
+                e.preventDefault();
+                onStartDemo();
+              }}
+              className="hover:text-[var(--text-primary)] transition-colors font-medium"
+              style={{ color: 'var(--accent)' }}
+            >
+              Live Demo
             </a>
           </nav>
 
@@ -443,20 +462,26 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <span>{primaryLabel}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
-                {!user && (
-                  <a
-                    href="/login"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onGoToAuth('login');
-                    }}
-                    className="px-4 py-2.5 rounded-md text-sm font-medium border hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
-                    style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
-                  >
-                    Sign in
-                  </a>
-                )}
+                <a
+                  href="/demo"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onStartDemo();
+                  }}
+                  className="px-5 py-2.5 rounded-md text-sm font-semibold border inline-flex items-center gap-2 cursor-pointer hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+                  style={{
+                    borderColor: 'var(--accent)',
+                    backgroundColor: 'var(--accent-subtle)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <Play className="w-4 h-4" />
+                  <span>Try live demo</span>
+                </a>
               </div>
+              <p className="mt-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                No account required — try the full reader instantly with preloaded feeds.
+              </p>
             </div>
 
             <div className="lg:col-span-7">
@@ -822,7 +847,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       >
         <div className="max-w-6xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
           <span>Wellspring Reader. Calm, fast RSS for the open web.</span>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-5">
             <a
               href="/pricing"
               onClick={(e) => {
@@ -832,6 +857,42 @@ export const HomePage: React.FC<HomePageProps> = ({
               className="hover:underline"
             >
               Pricing
+            </a>
+            <a
+              href="/help"
+              onClick={(e) => {
+                if (onOpenHelp) {
+                  e.preventDefault();
+                  onOpenHelp();
+                }
+              }}
+              className="hover:underline"
+            >
+              Help
+            </a>
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                if (onOpenLegal) {
+                  e.preventDefault();
+                  onOpenLegal('privacy');
+                }
+              }}
+              className="hover:underline"
+            >
+              Privacy
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                if (onOpenLegal) {
+                  e.preventDefault();
+                  onOpenLegal('terms');
+                }
+              }}
+              className="hover:underline"
+            >
+              Terms
             </a>
             {!user && (
               <a

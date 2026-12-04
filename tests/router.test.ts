@@ -1,13 +1,27 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildAdminUrl,
+  buildDesignSystemUrl,
+  buildHelpUrl,
+  buildProfileUrl,
   buildReaderUrl,
+  buildSettingsUrl,
   getAuthPathMode,
+  getLegalPath,
   isAdminPath,
+  isDemoPath,
+  isDesignSystemPath,
+  isHelpPath,
   isHomePath,
   isPricingPath,
+  isProfilePath,
+  isSettingsPath,
   parseAdminTab,
+  parseDesignSystemTab,
+  parseHelpTopic,
+  parseProfileHandle,
   parseReaderUrl,
+  parseSettingsTab,
 } from '../src/client/utils/router';
 
 describe('Reader URL router', () => {
@@ -122,11 +136,15 @@ describe('Reader URL router', () => {
     expect(parseAdminTab('/admin/feeds/')).toBe('feeds');
     expect(parseAdminTab('/admin/telemetry')).toBe('telemetry');
     expect(parseAdminTab('/admin/costs')).toBe('costs');
+    expect(parseAdminTab('/admin/config')).toBe('config');
+    expect(parseAdminTab('/admin/support')).toBe('support');
     expect(parseAdminTab('/admin/audit')).toBe('audit');
     expect(parseAdminTab('/admin/unknown')).toBe('overview');
 
     expect(buildAdminUrl('overview')).toBe('/admin');
     expect(buildAdminUrl('users')).toBe('/admin/users');
+    expect(buildAdminUrl('config')).toBe('/admin/config');
+    expect(buildAdminUrl('support')).toBe('/admin/support');
     expect(buildAdminUrl('audit')).toBe('/admin/audit');
 
     expect(isHomePath('/')).toBe(true);
@@ -134,10 +152,74 @@ describe('Reader URL router', () => {
     expect(isHomePath('/home/')).toBe(true);
     expect(isHomePath('/login')).toBe(false);
 
+    expect(isDemoPath('/demo')).toBe(true);
+    expect(isDemoPath('/demo/')).toBe(true);
+    expect(isDemoPath('/demo/feed/1')).toBe(true);
+    expect(isDemoPath('/demonstration')).toBe(false);
+
     expect(getAuthPathMode('/login')).toBe('login');
     expect(getAuthPathMode('/signin/')).toBe('login');
     expect(getAuthPathMode('/signup')).toBe('register');
     expect(getAuthPathMode('/register')).toBe('register');
+    expect(getAuthPathMode('/forgot-password')).toBe('forgot');
+    expect(getAuthPathMode('/reset-password/')).toBe('reset');
     expect(getAuthPathMode('/')).toBeNull();
+
+    expect(getLegalPath('/privacy')).toBe('privacy');
+    expect(getLegalPath('/privacy/')).toBe('privacy');
+    expect(getLegalPath('/terms')).toBe('terms');
+    expect(getLegalPath('/terms/')).toBe('terms');
+    expect(getLegalPath('/all')).toBeNull();
+
+    expect(isHelpPath('/help')).toBe(true);
+    expect(isHelpPath('/help/')).toBe(true);
+    expect(isHelpPath('/help/shortcuts')).toBe(true);
+    expect(isHelpPath('/helper')).toBe(false);
+    expect(parseHelpTopic('/help')).toBe('getting-started');
+    expect(parseHelpTopic('/help/reading')).toBe('reading');
+    expect(parseHelpTopic('/help/shortcuts/')).toBe('shortcuts');
+    expect(parseHelpTopic('/help/unknown')).toBe('getting-started');
+    expect(buildHelpUrl('getting-started')).toBe('/help');
+    expect(buildHelpUrl('shortcuts')).toBe('/help/shortcuts');
+
+    expect(isSettingsPath('/settings')).toBe(true);
+    expect(isSettingsPath('/settings/account')).toBe(true);
+    expect(isSettingsPath('/settings/feeds')).toBe(true);
+    expect(isSettingsPath('/preferences/sync/')).toBe(true);
+    expect(isSettingsPath('/settings-other')).toBe(false);
+    expect(parseSettingsTab('/settings')).toBe('reading');
+    expect(parseSettingsTab('/settings/feeds')).toBe('feeds');
+    expect(parseSettingsTab('/settings/account')).toBe('account');
+    expect(parseSettingsTab('/settings/plan')).toBe('plan');
+    expect(parseSettingsTab('/settings/sync')).toBe('sync');
+    expect(parseSettingsTab('/settings/data')).toBe('data');
+    expect(parseSettingsTab('/preferences/account')).toBe('account');
+    expect(parseSettingsTab('/settings/unknown')).toBe('reading');
+    expect(buildSettingsUrl('reading')).toBe('/settings');
+    expect(buildSettingsUrl('feeds')).toBe('/settings/feeds');
+    expect(buildSettingsUrl('account')).toBe('/settings/account');
+
+    expect(isDesignSystemPath('/design-system')).toBe(true);
+    expect(isDesignSystemPath('/design-system/')).toBe(true);
+    expect(isDesignSystemPath('/design-system/controls')).toBe(true);
+    expect(isDesignSystemPath('/design-system-other')).toBe(false);
+    expect(parseDesignSystemTab('/design-system')).toBe('tokens');
+    expect(parseDesignSystemTab('/design-system/typography')).toBe('typography');
+    expect(parseDesignSystemTab('/design-system/icons/')).toBe('icons');
+    expect(parseDesignSystemTab('/design-system/controls')).toBe('controls');
+    expect(parseDesignSystemTab('/design-system/components')).toBe('components');
+    expect(parseDesignSystemTab('/design-system/layout')).toBe('layout');
+    expect(parseDesignSystemTab('/design-system/unknown')).toBe('tokens');
+    expect(buildDesignSystemUrl('tokens')).toBe('/design-system');
+    expect(buildDesignSystemUrl('components')).toBe('/design-system/components');
+
+    expect(isProfilePath('/u/ajma')).toBe(true);
+    expect(isProfilePath('/u/@AjMa/')).toBe(true);
+    expect(isProfilePath('/u')).toBe(false);
+    expect(isProfilePath('/u/ajma/extra')).toBe(false);
+    expect(parseProfileHandle('/u/AjMa')).toBe('ajma');
+    expect(parseProfileHandle('/u/@ajma/')).toBe('ajma');
+    expect(parseProfileHandle('/users/ajma')).toBeNull();
+    expect(buildProfileUrl('@AjMa')).toBe('/u/ajma');
   });
 });

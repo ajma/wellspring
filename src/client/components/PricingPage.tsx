@@ -9,12 +9,15 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { User } from '../../shared/types';
+import type { LegalDoc } from '../utils/router';
 
 interface PricingPageProps {
   user: User | null;
   onBackToReader: () => void;
   onGoToHome?: () => void;
   onGoToAuth: (mode: 'login' | 'register') => void;
+  onOpenLegal?: (doc: LegalDoc) => void;
+  onOpenHelp?: () => void;
   onSelectPlan?: (plan: 'free' | 'plus' | 'pro') => void;
 }
 
@@ -178,6 +181,13 @@ const COMPARISON_SECTIONS: ComparisonSection[] = [
     title: 'Integrations & Extras',
     rows: [
       {
+        feature: 'Offline reading & sync',
+        detail: 'Auto-cache recent unread, Starred & Read Later with background sync on reconnect',
+        free: false,
+        plus: true,
+        pro: true,
+      },
+      {
         feature: 'Third-party app sync (Fever API)',
         detail: 'Use NetNewsWire, Reeder, Unread, or FeedMe with Wellspring',
         free: false,
@@ -189,7 +199,7 @@ const COMPARISON_SECTIONS: ComparisonSection[] = [
         detail: 'Dedicated email addresses that deliver straight into feeds',
         free: false,
         plus: false,
-        pro: { text: 'Unlimited', soon: true },
+        pro: 'Unlimited',
       },
       {
         feature: 'AI article summaries & daily digest',
@@ -284,6 +294,8 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   onBackToReader,
   onGoToHome,
   onGoToAuth,
+  onOpenLegal,
+  onOpenHelp,
   onSelectPlan,
 }) => {
   const handlePlanClick = (plan: 'free' | 'plus' | 'pro') => {
@@ -545,7 +557,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                   'Permanent searchable article archive',
                   'Unlimited automation rules & saved searches',
                   'Priority 5–10 minute feed polling',
-                  'Newsletter-to-RSS inbox (coming soon)',
+                  'Newsletter-to-RSS inbox (unlimited addresses)',
                   'AI summaries, digests & webhooks (coming soon)',
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2">
@@ -700,7 +712,45 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
         >
           <span>Wellspring Reader — calm, fast RSS for the open web.</span>
-          <span>All plans include full OPML import &amp; export.</span>
+          <div className="flex items-center gap-4">
+            <span>All plans include full OPML import &amp; export.</span>
+            <a
+              href="/help"
+              onClick={(e) => {
+                if (onOpenHelp) {
+                  e.preventDefault();
+                  onOpenHelp();
+                }
+              }}
+              className="hover:underline"
+            >
+              Help
+            </a>
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                if (onOpenLegal) {
+                  e.preventDefault();
+                  onOpenLegal('privacy');
+                }
+              }}
+              className="hover:underline"
+            >
+              Privacy
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                if (onOpenLegal) {
+                  e.preventDefault();
+                  onOpenLegal('terms');
+                }
+              }}
+              className="hover:underline"
+            >
+              Terms
+            </a>
+          </div>
         </footer>
       </main>
     </div>

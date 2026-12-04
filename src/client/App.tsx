@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Loader2, Inbox, Undo2 } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Copy, Loader2, Inbox, Mail, RotateCcw, Sparkles, Undo2, WifiOff } from 'lucide-react';
 import {
   DEFAULT_PREFERENCES,
+  MARK_UNREAD_MAX_AGE_MS,
   canMarkArticleUnread,
+  getPlanLimits,
   type Article,
   type FilterMode,
   type PlanTier,
@@ -13,40 +15,120 @@ import {
   type ViewMode,
 } from '../shared/types';
 import { VIEW_LABELS } from '../shared/shortcuts';
-import { api, type MarkAllReadUndoPayload } from './api';
+import { api, isNetworkError, setActiveDemoStore, type MarkAllReadUndoPayload } from './api';
 import { openUrlInNewTab } from './utils/format';
+import { isOpenSettingsShortcut } from '../shared/shortcuts';
+import { computeShellThemeVars } from '../shared/shell-themes';
+import { DemoStore, type DemoDataset } from './utils/demo-store';
 import {
+  clearOfflineCache,
+  clearPendingOps,
+  enqueuePendingOp,
+  getAllOfflineArticles,
+  getOfflineMeta,
+  getOfflineStats,
+  getPendingOps,
+  saveOfflineMeta,
+  upsertOfflineArticles,
+} from './utils/offline-db';
+import {
+  applyPendingOpsToArticles,
+  coalescePendingOps,
+  queryOfflineArticles,
+  type PendingOfflineOp,
+  type PendingOfflineOpInput,
+} from './utils/offline-store';
+import {
+  buildProfileUrl,
   buildReaderUrl,
   getAuthPathMode,
+  getLegalPath,
   isAdminPath,
+  isDemoPath,
+  isDesignSystemPath,
+  isHelpPath,
   isHomePath,
   isPricingPath,
+  isProfilePath,
+  isSettingsPath,
+  parseProfileHandle,
   parseReaderUrl,
+  type AuthPathMode,
+  type LegalDoc,
 } from './utils/router';
-import { AuthScreen } from './components/AuthScreen';
-import { HomePage } from './components/HomePage';
-import { PricingPage } from './components/PricingPage';
-import { AdminPage } from './components/AdminPage';
 import { Sidebar, buildSidebarNavItems, streamKey } from './components/Sidebar';
-import { TopBar } from './components/TopBar';
-import { DashboardView } from './components/DashboardView';
+import { TopBar, type StreamHeaderIcon } from './components/TopBar';
+import { ShellTopBar } from './components/ShellTopBar';
+import { NavRail } from './components/NavRail';
 import { ListView } from './components/views/ListView';
 import { ExpandedView } from './components/views/ExpandedView';
 import { ColumnView } from './components/views/ColumnView';
 import { CardView } from './components/views/CardView';
 import { MagazineView } from './components/views/MagazineView';
-import { ArticleModal } from './components/ArticleModal';
 import { TagPopover } from './components/TagPopover';
-import { QuickAccessModal, type QuickAccessScope } from './components/QuickAccessModal';
-import { ShortcutsModal } from './components/ShortcutsModal';
-import { AddFeedModal } from './components/AddFeedModal';
-import { RulesModal } from './components/RulesModal';
-import { PreferencesModal } from './components/PreferencesModal';
+import type { QuickAccessScope } from './components/QuickAccessModal';
 import { ToastStack, type ToastAction, type ToastItem } from './components/ToastStack';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useMarkReadOnScroll } from './hooks/useMarkReadOnScroll';
 import { useReadingTelemetry, type ActiveReadingTarget } from './hooks/useReadingTelemetry';
 import type { PopularArticle, TelemetrySurface } from '../shared/telemetry';
+
+const AuthScreen = lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
+);
+const HomePage = lazy(() =>
+  import('./components/HomePage').then((m) => ({ default: m.HomePage }))
+);
+const PricingPage = lazy(() =>
+  import('./components/PricingPage').then((m) => ({ default: m.PricingPage }))
+);
+const LegalPage = lazy(() =>
+  import('./components/LegalPage').then((m) => ({ default: m.LegalPage }))
+);
+const HelpPage = lazy(() =>
+  import('./components/HelpPage').then((m) => ({ default: m.HelpPage }))
+);
+const AdminPage = lazy(() =>
+  import('./components/AdminPage').then((m) => ({ default: m.AdminPage }))
+);
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const ArticleModal = lazy(() =>
+  import('./components/ArticleModal').then((m) => ({ default: m.ArticleModal }))
+);
+const QuickAccessModal = lazy(() =>
+  import('./components/QuickAccessModal').then((m) => ({ default: m.QuickAccessModal }))
+);
+const ShortcutsModal = lazy(() =>
+  import('./components/ShortcutsModal').then((m) => ({ default: m.ShortcutsModal }))
+);
+const AddFeedModal = lazy(() =>
+  import('./components/AddFeedModal').then((m) => ({ default: m.AddFeedModal }))
+);
+const RulesModal = lazy(() =>
+  import('./components/RulesModal').then((m) => ({ default: m.RulesModal }))
+);
+const SettingsPage = lazy(() =>
+  import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./components/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+const DesignSystemPage = import.meta.env.DEV
+  ? lazy(() =>
+      import('./components/DesignSystemPage').then((m) => ({ default: m.DesignSystemPage }))
+    )
+  : null;
+
+const PageSuspenseFallback: React.FC = () => (
+  <div
+    className="h-screen flex items-center justify-center"
+    style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
+  >
+    <Loader2 className="w-5 h-5 animate-spin" />
+  </div>
+);
 
 const EMPTY_SIDEBAR: SidebarSnapshot = {
   folders: [],
@@ -69,6 +151,12 @@ export const App: React.FC = () => {
   const [showPricing, setShowPricing] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isPricingPath(window.location.pathname) : false
   );
+  const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(() =>
+    typeof window !== 'undefined' ? getLegalPath(window.location.pathname) : null
+  );
+  const [showHelp, setShowHelp] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isHelpPath(window.location.pathname) : false
+  );
   const [showAdmin, setShowAdmin] = useState<boolean>(() =>
     typeof window !== 'undefined' ? isAdminPath(window.location.pathname) : false
   );
@@ -79,12 +167,17 @@ export const App: React.FC = () => {
   );
   const [showAuthScreen, setShowAuthScreen] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    if (isPricingPath(window.location.pathname) || isHomePath(window.location.pathname)) {
+    if (
+      isPricingPath(window.location.pathname) ||
+      isHomePath(window.location.pathname) ||
+      isHelpPath(window.location.pathname) ||
+      getLegalPath(window.location.pathname) !== null
+    ) {
       return false;
     }
     return true;
   });
-  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>(() =>
+  const [authInitialMode, setAuthInitialMode] = useState<AuthPathMode>(() =>
     typeof window !== 'undefined' ? getAuthPathMode(window.location.pathname) ?? 'login' : 'login'
   );
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
@@ -101,7 +194,9 @@ export const App: React.FC = () => {
   const [hasMore, setHasMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingArticles, setLoadingArticles] = useState(false);
+  const [showLoadingSpinner, setShowLoadingSpinner] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingStarter, setLoadingStarter] = useState(false);
 
@@ -132,13 +227,25 @@ export const App: React.FC = () => {
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [showRules, setShowRules] = useState(false);
-  const [showPreferences, setShowPreferences] = useState(false);
+  const [showPreferences, setShowPreferences] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isSettingsPath(window.location.pathname) : false
+  );
+  const [showDesignSystem, setShowDesignSystem] = useState<boolean>(() =>
+    import.meta.env.DEV && typeof window !== 'undefined'
+      ? isDesignSystemPath(window.location.pathname)
+      : false
+  );
+  const [profileHandle, setProfileHandle] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? parseProfileHandle(window.location.pathname) : null
+  );
   const [tagPopoverArticleId, setTagPopoverArticleId] = useState<string | null>(null);
   const [pendingMarkAllConfirm, setPendingMarkAllConfirm] = useState<{
     stream: StreamTarget;
     title: string;
     count: number;
     approximate: boolean;
+    olderThan30dCount: number | null;
+    olderThan30dCutoffMs: number | null;
   } | null>(null);
   const [lastMarkAllUndo, setLastMarkAllUndo] = useState<{
     streamKey: string;
@@ -146,6 +253,31 @@ export const App: React.FC = () => {
     undo: MarkAllReadUndoPayload;
   } | null>(null);
   const [undoingMarkAll, setUndoingMarkAll] = useState(false);
+
+  // Offline reading & sync state (Plus & Pro)
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+  const [offlinePendingCount, setOfflinePendingCount] = useState(0);
+  const [offlineCachedCount, setOfflineCachedCount] = useState(0);
+  const [offlineLastSyncedAt, setOfflineLastSyncedAt] = useState<number | null>(null);
+  const [syncingOffline, setSyncingOffline] = useState(false);
+  const lastOfflineBundleAtRef = useRef<number>(0);
+  const replayingOfflineRef = useRef<boolean>(false);
+
+  // Client-only Demo Mode state (isolated in-memory store, zero DB writes)
+  const [demoMode, setDemoMode] = useState(false);
+  const loadingDemoRef = useRef(false);
+  const demoDatasetRef = useRef<DemoDataset | null>(null);
+
+  const canUseOffline = Boolean(!demoMode && user && getPlanLimits(user.plan).allowOfflineReading);
+
+  const refreshOfflineStats = useCallback(async () => {
+    const stats = await getOfflineStats();
+    setOfflineCachedCount(stats.articleCount);
+    setOfflinePendingCount(stats.pendingCount);
+    setOfflineLastSyncedAt(stats.lastSyncedAt);
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 767px)');
@@ -179,26 +311,116 @@ export const App: React.FC = () => {
     []
   );
 
-  // Theme application
+  // Theme + Shell Theme application
   useEffect(() => {
     const apply = () => {
       const mode = preferences.theme;
       const dark =
         mode === 'dark' ||
         (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      const resolved: 'light' | 'dark' = dark ? 'dark' : 'light';
+      document.documentElement.dataset.theme = resolved;
+      const shellVars = computeShellThemeVars(preferences.shellTheme, resolved);
+      for (const [prop, val] of Object.entries(shellVars)) {
+        document.documentElement.style.setProperty(prop, val);
+      }
     };
     apply();
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
-  }, [preferences.theme]);
+  }, [preferences.theme, preferences.shellTheme]);
 
-  // Initial session check
+  const enterDemoMode = useCallback(
+    async (pushUrl = true) => {
+      if (loadingDemoRef.current) return;
+      loadingDemoRef.current = true;
+      try {
+        let dataset = demoDatasetRef.current;
+        if (!dataset) {
+          const res = await fetch('/demo-data.json');
+          if (!res.ok) throw new Error('Failed to load demo dataset');
+          dataset = (await res.json()) as DemoDataset;
+          demoDatasetRef.current = dataset;
+        }
+        const store = new DemoStore(dataset);
+        setActiveDemoStore(store);
+        const demoUser = store.getUser();
+        setDemoMode(true);
+        setShowMarketingHome(false);
+        setShowAuthScreen(false);
+        setShowPricing(false);
+        setShowAdmin(false);
+        setUser(demoUser);
+        setPreferences({ ...demoUser.preferences });
+        setUrlViewOverride(null);
+        setSearchQuery('');
+        setActiveStream({ type: 'all' });
+        setSidebar(store.getSidebar());
+        setSidebarLoaded(true);
+        if (pushUrl && typeof window !== 'undefined' && !isDemoPath(window.location.pathname)) {
+          window.history.pushState(null, '', '/demo');
+        }
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Failed to start demo mode');
+      } finally {
+        loadingDemoRef.current = false;
+      }
+    },
+    [pushToast]
+  );
+
+  const resetDemoMode = useCallback(async () => {
+    const dataset = demoDatasetRef.current;
+    if (!dataset) {
+      await enterDemoMode(false);
+      return;
+    }
+    const store = new DemoStore(dataset);
+    setActiveDemoStore(store);
+    const demoUser = store.getUser();
+    setUser(demoUser);
+    setPreferences({ ...demoUser.preferences });
+    setSearchQuery('');
+    setExpandedArticleId(null);
+    setOverlayOpen(false);
+    setActiveStream({ type: 'all' });
+    setSidebar(store.getSidebar());
+    pushToast('Demo reset to a fresh copy');
+  }, [enterDemoMode, pushToast]);
+
+  const exitDemoMode = useCallback((destination: 'home' | 'signup' = 'home') => {
+    setActiveDemoStore(null);
+    setDemoMode(false);
+    setUser(null);
+    setSidebar(EMPTY_SIDEBAR);
+    setSidebarLoaded(false);
+    setArticles([]);
+    setExpandedArticleId(null);
+    setOverlayOpen(false);
+    setLastMarkAllUndo(null);
+    if (destination === 'signup') {
+      setShowMarketingHome(false);
+      setAuthInitialMode('register');
+      setShowAuthScreen(true);
+      window.history.pushState(null, '', '/signup');
+    } else {
+      setShowAuthScreen(false);
+      setShowMarketingHome(false);
+      window.history.pushState(null, '', '/');
+    }
+  }, []);
+
+  // Initial session check (boots straight into Demo Mode on /demo, or IndexedDB fallback when offline)
   useEffect(() => {
+    if (typeof window !== 'undefined' && isDemoPath(window.location.pathname)) {
+      void enterDemoMode(false).finally(() => setAuthChecked(true));
+      return;
+    }
     void api
       .me()
       .then((res) => {
+        setIsOnline(true);
         setDevPlanSwitchEnabled(Boolean(res.devPlanSwitchEnabled));
         if (res.user) {
           const initial = initialRouteRef.current;
@@ -208,17 +430,57 @@ export const App: React.FC = () => {
             filterMode: initial.filter ?? res.user.preferences.filterMode,
             sortOrder: initial.sort ?? res.user.preferences.sortOrder,
           });
+          if (getPlanLimits(res.user.plan).allowOfflineReading) {
+            void saveOfflineMeta({ user: res.user }).then(() => refreshOfflineStats());
+          } else {
+            void clearOfflineCache();
+          }
+        }
+      })
+      .catch(async (err) => {
+        if (!isNetworkError(err)) return;
+        setIsOnline(false);
+        const cached = await getOfflineMeta();
+        if (cached?.user && getPlanLimits(cached.user.plan).allowOfflineReading) {
+          const initial = initialRouteRef.current;
+          setUser(cached.user);
+          setPreferences({
+            ...cached.user.preferences,
+            filterMode: initial.filter ?? cached.user.preferences.filterMode,
+            sortOrder: initial.sort ?? cached.user.preferences.sortOrder,
+          });
+          if (cached.sidebar) {
+            setSidebar(cached.sidebar);
+            setSidebarLoaded(true);
+          }
+          await refreshOfflineStats();
         }
       })
       .finally(() => setAuthChecked(true));
-  }, []);
+  }, [enterDemoMode, refreshOfflineStats]);
 
   // Load sidebar when authenticated
   const refreshSidebar = useCallback(async () => {
-    const snap = await api.getSidebar();
-    setSidebar(snap);
-    return snap;
-  }, []);
+    try {
+      const snap = await api.getSidebar();
+      setSidebar(snap);
+      setIsOnline(true);
+      if (user && getPlanLimits(user.plan).allowOfflineReading) {
+        void saveOfflineMeta({ user, sidebar: snap });
+      }
+      return snap;
+    } catch (err) {
+      if (isNetworkError(err)) {
+        setIsOnline(false);
+        const cached = await getOfflineMeta();
+        if (cached?.sidebar) {
+          setSidebar(cached.sidebar);
+          return cached.sidebar;
+        }
+      }
+      throw err;
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!user) {
@@ -231,11 +493,15 @@ export const App: React.FC = () => {
           setActiveStream({ type: 'dashboard' });
         }
       })
+      .catch(() => {})
       .finally(() => setSidebarLoaded(true));
   }, [user, refreshSidebar]);
 
-  // Helper to navigate to a stream cleanly (clears URL view override & active search so new stream loads unfiltered)
+  // Helper to navigate to a stream cleanly (clears URL view override, active search, & embedded pages so new stream loads unfiltered)
   const navigateToStream = useCallback((target: StreamTarget) => {
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
     setUrlViewOverride(null);
     pendingArticleIdRef.current = null;
     setSearchQuery('');
@@ -265,6 +531,16 @@ export const App: React.FC = () => {
 
   const effectiveViewModeRef = useRef<ViewMode>(effectiveViewMode);
   effectiveViewModeRef.current = effectiveViewMode;
+  const [articlesStreamKey, setArticlesStreamKey] = useState<string>(() =>
+    streamKey(initialRouteRef.current.stream)
+  );
+  const [renderedViewMode, setRenderedViewMode] = useState<ViewMode>(effectiveViewMode);
+  const currentStreamKey = streamKey(activeStream);
+  // Only sync renderedViewMode immediately when the loaded articles match the active stream;
+  // when switching streams, hold the outgoing stream's view mode until the new articles arrive.
+  if (currentStreamKey === articlesStreamKey && renderedViewMode !== effectiveViewMode) {
+    setRenderedViewMode(effectiveViewMode);
+  }
   const isMobileRef = useRef<boolean>(isMobile);
   isMobileRef.current = isMobile;
   const articlesRef = useRef<Article[]>(articles);
@@ -297,7 +573,7 @@ export const App: React.FC = () => {
           stream.type === 'dashboard' ||
           viewMode === 'card' ||
           viewMode === 'magazine' ||
-          (mobile && viewMode === 'column')
+          (mobile && (viewMode === 'column' || viewMode === 'list'))
         ) {
           setExpandedArticleId(null);
           setOverlayOpen(true);
@@ -337,54 +613,94 @@ export const App: React.FC = () => {
     []
   );
 
-  // Stream title & unread count
-  const { streamTitle, streamUnread } = useMemo(() => {
+  // Stream title, icon & unread count
+  const { streamTitle, streamUnread, streamIcon } = useMemo((): {
+    streamTitle: string;
+    streamUnread?: number;
+    streamIcon: StreamHeaderIcon | null;
+  } => {
     switch (activeStream.type) {
       case 'dashboard':
-        return { streamTitle: 'Dashboard', streamUnread: sidebar.counts.allUnread };
+        return { streamTitle: 'Dashboard', streamUnread: sidebar.counts.allUnread, streamIcon: null };
       case 'all':
-        return { streamTitle: 'All Articles', streamUnread: sidebar.counts.allUnread };
+        return { streamTitle: 'All Articles', streamUnread: sidebar.counts.allUnread, streamIcon: null };
       case 'starred':
-        return { streamTitle: 'Starred', streamUnread: sidebar.counts.starred };
+        return { streamTitle: 'Starred', streamUnread: sidebar.counts.starred, streamIcon: null };
       case 'read_later':
-        return { streamTitle: 'Read Later', streamUnread: sidebar.counts.readLater };
+        return { streamTitle: 'Read Later', streamUnread: sidebar.counts.readLater, streamIcon: null };
       case 'folder': {
         const f = sidebar.folders.find((x) => x.id === activeStream.id);
-        return { streamTitle: f?.name || 'Folder', streamUnread: f?.unreadCount };
+        return {
+          streamTitle: f?.name || 'Folder',
+          streamUnread: f?.unreadCount,
+          streamIcon: { type: 'folder', emoji: f?.icon ?? null },
+        };
       }
       case 'feed': {
         const s = sidebar.subscriptions.find((x) => x.feedId === activeStream.id);
-        return { streamTitle: s?.title || 'Feed', streamUnread: s?.unreadCount };
+        return {
+          streamTitle: s?.title || 'Feed',
+          streamUnread: s?.unreadCount,
+          streamIcon: { type: 'feed', iconUrl: s?.iconUrl ?? null, kind: s?.kind },
+        };
       }
       case 'tag': {
         const t = sidebar.tags.find((x) => x.id === activeStream.id);
-        return { streamTitle: t ? `# ${t.name}` : 'Tag', streamUnread: t?.articleCount };
+        return { streamTitle: t ? `# ${t.name}` : 'Tag', streamUnread: t?.articleCount, streamIcon: null };
       }
       case 'saved_search': {
         const ss = sidebar.savedSearches.find((x) => x.id === activeStream.id);
-        return { streamTitle: ss ? ss.name : 'Smart Stream', streamUnread: ss?.unreadCount };
+        return { streamTitle: ss ? ss.name : 'Smart Stream', streamUnread: ss?.unreadCount, streamIcon: null };
       }
     }
   }, [activeStream, sidebar]);
 
-  // Load articles for active stream
+  const inFlightArticleFetchKeyRef = useRef<string | null>(null);
+  const inFlightBodyIdsRef = useRef<Set<string>>(new Set());
+
+  // Load articles for active stream (with IndexedDB offline fallback on Plus/Pro)
   const loadArticles = useCallback(
-    async (cursor: string | null = null, append = false) => {
+    async (cursor: string | null = null, append = false, forceIncludeContent?: boolean) => {
       if (!user) return;
-      if (append) setLoadingMore(true);
-      else setLoadingArticles(true);
+      const includeContent =
+        forceIncludeContent ?? effectiveViewModeRef.current === 'expanded';
+      const effectiveFilter =
+        activeStream.type === 'starred' || activeStream.type === 'read_later'
+          ? 'all'
+          : preferences.filterMode;
+      const fetchKey = append
+        ? null
+        : `${user.id}|${streamKey(activeStream)}|${effectiveFilter}|${preferences.sortOrder}|${searchQuery}|${includeContent ? 'full' : 'meta'}`;
+      if (fetchKey && inFlightArticleFetchKeyRef.current === fetchKey) {
+        return;
+      }
+      if (append) {
+        if (loadingMoreRef.current) return;
+        loadingMoreRef.current = true;
+        setLoadingMore(true);
+      } else {
+        inFlightArticleFetchKeyRef.current = fetchKey;
+        setLoadingArticles(true);
+      }
       try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          throw new TypeError('Offline');
+        }
         const res = await api.getArticles({
           stream: activeStream,
-          filter:
-            activeStream.type === 'starred' || activeStream.type === 'read_later'
-              ? 'all'
-              : preferences.filterMode,
+          filter: effectiveFilter,
           sort: preferences.sortOrder,
           q: searchQuery || undefined,
           limit: 50,
           cursor: append ? cursor : undefined,
+          includeContent,
         });
+        setIsOnline(true);
+        if (canUseOffline && includeContent && res.articles.length > 0) {
+          void upsertOfflineArticles(res.articles).then((count) => {
+            if (count > 0) setOfflineCachedCount(count);
+          });
+        }
         if (append) {
           setArticles((prev) => {
             const seen = new Set(prev.map((a) => a.id));
@@ -392,6 +708,8 @@ export const App: React.FC = () => {
           });
         } else {
           setArticles(res.articles);
+          setArticlesStreamKey(streamKey(activeStream));
+          setRenderedViewMode(effectiveViewModeRef.current);
           const pendingId = pendingArticleIdRef.current;
           if (pendingId) {
             await hydrateArticleFromUrl(
@@ -414,14 +732,194 @@ export const App: React.FC = () => {
         setHasMore(res.hasMore);
         setNextCursor(res.nextCursor);
       } catch (err) {
+        if (isNetworkError(err)) {
+          setIsOnline(false);
+          if (canUseOffline && !append) {
+            const [cachedArticles, pendingOps] = await Promise.all([
+              getAllOfflineArticles(),
+              getPendingOps(),
+            ]);
+            const reconciled = applyPendingOpsToArticles(cachedArticles, pendingOps);
+            const localArticles = queryOfflineArticles(reconciled, {
+              stream: activeStream,
+              filter: effectiveFilter,
+              sort: preferences.sortOrder,
+              q: searchQuery || undefined,
+            });
+            setArticles(localArticles);
+            setArticlesStreamKey(streamKey(activeStream));
+            setRenderedViewMode(effectiveViewModeRef.current);
+            setHasMore(false);
+            setNextCursor(null);
+            setSelectedIndex(
+              localArticles.length > 0 &&
+                effectiveViewModeRef.current === 'column' &&
+                !isMobileRef.current
+                ? 0
+                : -1
+            );
+            setExpandedArticleId(null);
+            setOverlayOpen(false);
+            if (mainScrollRef.current) mainScrollRef.current.scrollTop = 0;
+            pendingArticleIdRef.current = null;
+            return;
+          }
+        }
         pushToast(err instanceof Error ? err.message : 'Failed to load articles');
         pendingArticleIdRef.current = null;
       } finally {
+        if (fetchKey && inFlightArticleFetchKeyRef.current === fetchKey) {
+          inFlightArticleFetchKeyRef.current = null;
+        }
         setLoadingArticles(false);
+        loadingMoreRef.current = false;
         setLoadingMore(false);
       }
     },
-    [user, activeStream, preferences.filterMode, preferences.sortOrder, searchQuery, hydrateArticleFromUrl, pushToast]
+    [
+      user,
+      canUseOffline,
+      activeStream,
+      preferences.filterMode,
+      preferences.sortOrder,
+      searchQuery,
+      hydrateArticleFromUrl,
+      pushToast,
+    ]
+  );
+
+  // Sync offline reading bundle (recent unread + Starred/Read Later) for Plus & Pro
+  const syncOfflineBundle = useCallback(
+    async (force = false) => {
+      if (!user || !canUseOffline) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const now = Date.now();
+      if (!force && now - lastOfflineBundleAtRef.current < 5 * 60 * 1000) return;
+      lastOfflineBundleAtRef.current = now;
+      setSyncingOffline(true);
+      try {
+        const res = await api.getOfflineBundle();
+        const count = await upsertOfflineArticles(res.articles);
+        await saveOfflineMeta({ user, lastSyncedAt: res.syncedAt });
+        setOfflineCachedCount(count);
+        setOfflineLastSyncedAt(res.syncedAt);
+        if (force) {
+          pushToast(`Cached ${count} articles for offline reading`);
+        }
+      } catch (err) {
+        if (force) {
+          pushToast(err instanceof Error ? err.message : 'Failed to sync offline cache');
+        }
+      } finally {
+        setSyncingOffline(false);
+      }
+    },
+    [user, canUseOffline, pushToast]
+  );
+
+  // Replay queued offline mutations with per-field LWW timestamps on reconnect
+  const replayPendingOfflineOps = useCallback(async () => {
+    if (!user || !canUseOffline || replayingOfflineRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const rawOps = await getPendingOps();
+    if (rawOps.length === 0) {
+      setOfflinePendingCount(0);
+      return;
+    }
+    replayingOfflineRef.current = true;
+    try {
+      const ops = coalescePendingOps(rawOps);
+      for (const op of ops) {
+        if (op.kind === 'read') {
+          await api.setArticleRead(op.articleId, op.isRead, op.clientUpdatedAt);
+        } else if (op.kind === 'star') {
+          await api.setArticleStarred(op.articleId, op.isStarred, op.clientUpdatedAt);
+        } else if (op.kind === 'read_later') {
+          await api.setArticleReadLater(op.articleId, op.isReadLater, op.clientUpdatedAt);
+        } else if (op.kind === 'mark_batch_read') {
+          await api.markBatchRead(op.articleIds, op.isRead, op.clientUpdatedAt);
+        } else if (op.kind === 'mark_all_read') {
+          await api.markAllRead(op.stream, op.olderThanMs, op.clientUpdatedAt);
+        }
+      }
+      await clearPendingOps();
+      setOfflinePendingCount(0);
+      pushToast(`Synced ${ops.length} offline ${ops.length === 1 ? 'change' : 'changes'}`);
+      await Promise.all([refreshSidebar(), loadArticles(null, false)]);
+      void syncOfflineBundle(false);
+    } catch (err) {
+      if (isNetworkError(err)) {
+        setIsOnline(false);
+      }
+    } finally {
+      replayingOfflineRef.current = false;
+    }
+  }, [user, canUseOffline, pushToast, refreshSidebar, loadArticles, syncOfflineBundle]);
+
+  // Listen for browser online/offline transitions
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      void replayPendingOfflineOps();
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [replayPendingOfflineOps]);
+
+  // Background offline sync + pending queue replay after sign-in on Plus/Pro.
+  // Deferred until after initial render/idle so the 1+ MB offline bundle never
+  // competes with initial page load or LCP.
+  const offlineBootSyncedUserIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!user || !sidebarLoaded || !canUseOffline || !isOnline) return;
+    if (offlineBootSyncedUserIdRef.current === user.id) return;
+
+    let cancelled = false;
+    let idleId: number | null = null;
+    const runSync = () => {
+      if (cancelled) return;
+      offlineBootSyncedUserIdRef.current = user.id;
+      void replayPendingOfflineOps().then(() => syncOfflineBundle(false));
+    };
+
+    const timerId = window.setTimeout(() => {
+      if (cancelled) return;
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(runSync, { timeout: 2000 });
+      } else {
+        runSync();
+      }
+    }, 3500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+    };
+  }, [user, sidebarLoaded, canUseOffline, isOnline, replayPendingOfflineOps, syncOfflineBundle]);
+
+  const queueOfflineOp = useCallback(
+    async (op: PendingOfflineOpInput, updatedArticle?: Article) => {
+      const fullOp = {
+        ...op,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      } as PendingOfflineOp;
+      const count = await enqueuePendingOp(fullOp);
+      setOfflinePendingCount(count);
+      if (updatedArticle) {
+        void upsertOfflineArticles([updatedArticle]);
+      }
+    },
+    []
   );
 
   useEffect(() => {
@@ -438,7 +936,12 @@ export const App: React.FC = () => {
 
   const openPricingPage = useCallback(() => {
     setMobileSidebarOpen(false);
+    setLegalDoc(null);
+    setShowHelp(false);
     setShowAdmin(false);
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
     setShowMarketingHome(false);
     setShowPricing(true);
     if (!isPricingPath(window.location.pathname)) {
@@ -447,9 +950,49 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0 });
   }, []);
 
-  const openAdminPage = useCallback(() => {
+  const openLegalPage = useCallback((doc: LegalDoc) => {
     setMobileSidebarOpen(false);
     setShowPricing(false);
+    setShowHelp(false);
+    setShowAdmin(false);
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
+    setShowMarketingHome(false);
+    setShowAuthScreen(false);
+    setLegalDoc(doc);
+    const nextPath = doc === 'privacy' ? '/privacy' : '/terms';
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const openHelpPage = useCallback((helpPath = '/help') => {
+    setMobileSidebarOpen(false);
+    setShowPricing(false);
+    setLegalDoc(null);
+    setShowAdmin(false);
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
+    setShowMarketingHome(false);
+    setShowAuthScreen(false);
+    setShowHelp(true);
+    if (window.location.pathname !== helpPath) {
+      window.history.pushState(null, '', helpPath);
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const openAdminPage = useCallback(() => {
+    setMobileSidebarOpen(false);
+    setLegalDoc(null);
+    setShowHelp(false);
+    setShowPricing(false);
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
     setShowMarketingHome(false);
     setShowAdmin(true);
     if (!isAdminPath(window.location.pathname)) {
@@ -458,9 +1001,66 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0 });
   }, []);
 
-  const openHomePage = useCallback((loggedIn = false) => {
+  const openSettingsPage = useCallback((sectionPath = '/settings') => {
+    setMobileSidebarOpen(false);
+    setLegalDoc(null);
+    setShowHelp(false);
     setShowPricing(false);
     setShowAdmin(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
+    setShowMarketingHome(false);
+    setShowPreferences(true);
+    if (window.location.pathname !== sectionPath) {
+      window.history.pushState(null, '', sectionPath);
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const openDesignSystemPage = useCallback((sectionPath = '/design-system') => {
+    if (!import.meta.env.DEV) return;
+    setMobileSidebarOpen(false);
+    setLegalDoc(null);
+    setShowHelp(false);
+    setShowPricing(false);
+    setShowAdmin(false);
+    setShowPreferences(false);
+    setProfileHandle(null);
+    setShowMarketingHome(false);
+    setShowDesignSystem(true);
+    if (window.location.pathname !== sectionPath) {
+      window.history.pushState(null, '', sectionPath);
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const openProfilePage = useCallback((handle: string) => {
+    const clean = handle.replace(/^@+/, '').trim().toLowerCase();
+    if (!clean) return;
+    setMobileSidebarOpen(false);
+    setLegalDoc(null);
+    setShowHelp(false);
+    setShowPricing(false);
+    setShowAdmin(false);
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setShowMarketingHome(false);
+    setProfileHandle(clean);
+    const nextUrl = buildProfileUrl(clean);
+    if (window.location.pathname !== nextUrl) {
+      window.history.pushState(null, '', nextUrl);
+    }
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const openHomePage = useCallback((loggedIn = false) => {
+    setLegalDoc(null);
+    setShowHelp(false);
+    setShowPricing(false);
+    setShowAdmin(false);
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
     setShowAuthScreen(false);
     setShowMarketingHome(loggedIn);
     const targetPath = loggedIn ? '/home' : '/';
@@ -470,13 +1070,25 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0 });
   }, []);
 
-  const openAuthPage = useCallback((mode: 'login' | 'register') => {
+  const openAuthPage = useCallback((mode: AuthPathMode) => {
     setAuthInitialMode(mode);
+    setLegalDoc(null);
+    setShowHelp(false);
     setShowPricing(false);
     setShowAdmin(false);
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
     setShowMarketingHome(false);
     setShowAuthScreen(true);
-    const targetPath = mode === 'register' ? '/signup' : '/login';
+    const targetPath =
+      mode === 'register'
+        ? '/signup'
+        : mode === 'forgot'
+        ? '/forgot-password'
+        : mode === 'reset'
+        ? '/reset-password'
+        : '/login';
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, '', targetPath);
     }
@@ -484,8 +1096,13 @@ export const App: React.FC = () => {
   }, []);
 
   const closeStandaloneToReader = useCallback(() => {
+    setLegalDoc(null);
+    setShowHelp(false);
     setShowPricing(false);
     setShowAdmin(false);
+    setShowPreferences(false);
+    setShowDesignSystem(false);
+    setProfileHandle(null);
     setShowMarketingHome(false);
     setShowAuthScreen(false);
     const readerUrl = buildReaderUrl({
@@ -498,7 +1115,12 @@ export const App: React.FC = () => {
     });
     if (
       isPricingPath(window.location.pathname) ||
+      isHelpPath(window.location.pathname) ||
+      getLegalPath(window.location.pathname) !== null ||
       isAdminPath(window.location.pathname) ||
+      isSettingsPath(window.location.pathname) ||
+      isDesignSystemPath(window.location.pathname) ||
+      isProfilePath(window.location.pathname) ||
       isHomePath(window.location.pathname) ||
       getAuthPathMode(window.location.pathname) !== null
     ) {
@@ -510,8 +1132,39 @@ export const App: React.FC = () => {
     const onPopState = () => {
       const path = window.location.pathname;
       const cleanPath = path.replace(/\/+$/, '') || '/';
+      if (isHelpPath(path)) {
+        setShowPricing(false);
+        setLegalDoc(null);
+        setShowAdmin(false);
+        setShowPreferences(false);
+        setShowDesignSystem(false);
+        setProfileHandle(null);
+        setShowMarketingHome(false);
+        setShowAuthScreen(false);
+        setShowHelp(true);
+        setMobileSidebarOpen(false);
+        return;
+      }
+      setShowHelp(false);
+      const nextLegal = getLegalPath(path);
+      if (nextLegal) {
+        setShowPricing(false);
+        setShowAdmin(false);
+        setShowPreferences(false);
+        setShowDesignSystem(false);
+        setProfileHandle(null);
+        setShowMarketingHome(false);
+        setShowAuthScreen(false);
+        setLegalDoc(nextLegal);
+        setMobileSidebarOpen(false);
+        return;
+      }
+      setLegalDoc(null);
       if (isPricingPath(path)) {
         setShowAdmin(false);
+        setShowPreferences(false);
+        setShowDesignSystem(false);
+        setProfileHandle(null);
         setShowMarketingHome(false);
         setShowPricing(true);
         setMobileSidebarOpen(false);
@@ -519,14 +1172,51 @@ export const App: React.FC = () => {
       }
       if (isAdminPath(path)) {
         setShowPricing(false);
+        setShowPreferences(false);
+        setShowDesignSystem(false);
+        setProfileHandle(null);
         setShowMarketingHome(false);
         setShowAdmin(true);
+        setMobileSidebarOpen(false);
+        return;
+      }
+      if (isSettingsPath(path)) {
+        setShowPricing(false);
+        setShowAdmin(false);
+        setShowDesignSystem(false);
+        setProfileHandle(null);
+        setShowMarketingHome(false);
+        setShowPreferences(true);
+        setMobileSidebarOpen(false);
+        return;
+      }
+      if (import.meta.env.DEV && isDesignSystemPath(path)) {
+        setShowPricing(false);
+        setShowAdmin(false);
+        setShowPreferences(false);
+        setProfileHandle(null);
+        setShowMarketingHome(false);
+        setShowDesignSystem(true);
+        setMobileSidebarOpen(false);
+        return;
+      }
+      const nextProfileHandle = parseProfileHandle(path);
+      if (nextProfileHandle) {
+        setShowPricing(false);
+        setShowAdmin(false);
+        setShowPreferences(false);
+        setShowDesignSystem(false);
+        setShowMarketingHome(false);
+        setProfileHandle(nextProfileHandle);
         setMobileSidebarOpen(false);
         return;
       }
       if (cleanPath === '/home') {
         setShowPricing(false);
         setShowAdmin(false);
+        setShowPreferences(false);
+        setShowDesignSystem(false);
+        setProfileHandle(null);
         setShowAuthScreen(false);
         setShowMarketingHome(true);
         setMobileSidebarOpen(false);
@@ -535,6 +1225,9 @@ export const App: React.FC = () => {
 
       setShowPricing(false);
       setShowAdmin(false);
+      setShowPreferences(false);
+      setShowDesignSystem(false);
+      setProfileHandle(null);
       setShowMarketingHome(false);
 
       if (!user) {
@@ -609,13 +1302,26 @@ export const App: React.FC = () => {
       pushToast(`View: ${VIEW_LABELS[mode].label} (${VIEW_LABELS[mode].key})`);
 
       // Preserve currently opened article across layout switches cleanly
+      const columnOpenId =
+        effectiveViewMode === 'column' && !isMobile && articles.length > 0
+          ? articles[Math.max(0, selectedIndex)]?.id ?? null
+          : null;
       const currentOpenId =
-        expandedArticleId ?? (overlayOpen && selectedIndex >= 0 ? articles[selectedIndex]?.id ?? null : null);
+        expandedArticleId ??
+        columnOpenId ??
+        (overlayOpen && selectedIndex >= 0 ? articles[selectedIndex]?.id ?? null : null);
 
-      if (mode === 'list') {
+      if (mode === 'list' && !isMobile) {
         setOverlayOpen(false);
         setExpandedArticleId(currentOpenId);
-      } else if (mode === 'card' || mode === 'magazine' || (isMobile && mode === 'column')) {
+        if (columnOpenId && selectedIndex < 0) {
+          setSelectedIndex(0);
+        }
+      } else if (
+        mode === 'card' ||
+        mode === 'magazine' ||
+        (isMobile && (mode === 'column' || mode === 'list'))
+      ) {
         setExpandedArticleId(null);
         setOverlayOpen(Boolean(currentOpenId));
       } else {
@@ -665,7 +1371,18 @@ export const App: React.FC = () => {
 
       updatePrefs({ defaultView: mode });
     },
-    [activeStream, sidebar, expandedArticleId, overlayOpen, selectedIndex, articles, isMobile, pushToast, updatePrefs]
+    [
+      activeStream,
+      sidebar,
+      effectiveViewMode,
+      expandedArticleId,
+      overlayOpen,
+      selectedIndex,
+      articles,
+      isMobile,
+      pushToast,
+      updatePrefs,
+    ]
   );
 
   // Optimistic read/unread
@@ -692,12 +1409,30 @@ export const App: React.FC = () => {
         if (!silent) pushToast('Articles 30 days or older cannot be marked unread');
         return;
       }
-      setArticles((prev) => prev.map((a) => (a.id === article.id ? { ...a, isRead: nextRead } : a)));
+      const clientUpdatedAt = Date.now();
+      const updatedArticle = { ...article, isRead: nextRead };
+      setArticles((prev) => prev.map((a) => (a.id === article.id ? updatedArticle : a)));
       adjustUnreadCounts(article, nextRead ? -1 : 1);
       if (!silent) pushToast(nextRead ? 'Marked read' : 'Marked unread');
+      if (!isOnline && canUseOffline) {
+        await queueOfflineOp(
+          { kind: 'read', articleId: article.id, isRead: nextRead, clientUpdatedAt },
+          updatedArticle
+        );
+        return;
+      }
       try {
-        await api.setArticleRead(article.id, nextRead);
+        await api.setArticleRead(article.id, nextRead, clientUpdatedAt);
+        if (canUseOffline) void upsertOfflineArticles([updatedArticle]);
       } catch (err) {
+        if (isNetworkError(err) && canUseOffline) {
+          setIsOnline(false);
+          await queueOfflineOp(
+            { kind: 'read', articleId: article.id, isRead: nextRead, clientUpdatedAt },
+            updatedArticle
+          );
+          return;
+        }
         // Revert on error
         setArticles((prev) =>
           prev.map((a) => (a.id === article.id ? { ...a, isRead: !nextRead } : a))
@@ -706,14 +1441,16 @@ export const App: React.FC = () => {
         if (!silent && err instanceof Error) pushToast(err.message);
       }
     },
-    [adjustUnreadCounts, pushToast]
+    [adjustUnreadCounts, pushToast, isOnline, canUseOffline, queueOfflineOp]
   );
 
   const toggleStar = useCallback(
     async (article: Article) => {
       const nextStar = !article.isStarred;
+      const clientUpdatedAt = Date.now();
+      const updatedArticle = { ...article, isStarred: nextStar };
       setArticles((prev) =>
-        prev.map((a) => (a.id === article.id ? { ...a, isStarred: nextStar } : a))
+        prev.map((a) => (a.id === article.id ? updatedArticle : a))
       );
       setSidebar((prev) => ({
         ...prev,
@@ -724,22 +1461,40 @@ export const App: React.FC = () => {
       }));
       pushToast(nextStar ? 'Starred' : 'Removed star');
       if (nextStar) telemetryRef.current.trackStar(article.id, article.feedId);
+      if (!isOnline && canUseOffline) {
+        await queueOfflineOp(
+          { kind: 'star', articleId: article.id, isStarred: nextStar, clientUpdatedAt },
+          updatedArticle
+        );
+        return;
+      }
       try {
-        await api.setArticleStarred(article.id, nextStar);
-      } catch {
+        await api.setArticleStarred(article.id, nextStar, clientUpdatedAt);
+        if (canUseOffline) void upsertOfflineArticles([updatedArticle]);
+      } catch (err) {
+        if (isNetworkError(err) && canUseOffline) {
+          setIsOnline(false);
+          await queueOfflineOp(
+            { kind: 'star', articleId: article.id, isStarred: nextStar, clientUpdatedAt },
+            updatedArticle
+          );
+          return;
+        }
         setArticles((prev) =>
           prev.map((a) => (a.id === article.id ? { ...a, isStarred: !nextStar } : a))
         );
       }
     },
-    [pushToast]
+    [pushToast, isOnline, canUseOffline, queueOfflineOp]
   );
 
   const toggleReadLater = useCallback(
     async (article: Article) => {
       const nextReadLater = !article.isReadLater;
+      const clientUpdatedAt = Date.now();
+      const updatedArticle = { ...article, isReadLater: nextReadLater };
       setArticles((prev) =>
-        prev.map((a) => (a.id === article.id ? { ...a, isReadLater: nextReadLater } : a))
+        prev.map((a) => (a.id === article.id ? updatedArticle : a))
       );
       setSidebar((prev) => ({
         ...prev,
@@ -750,9 +1505,25 @@ export const App: React.FC = () => {
       }));
       pushToast(nextReadLater ? 'Saved to Read Later' : 'Removed from Read Later');
       if (nextReadLater) telemetryRef.current.trackReadLater(article.id, article.feedId);
+      if (!isOnline && canUseOffline) {
+        await queueOfflineOp(
+          { kind: 'read_later', articleId: article.id, isReadLater: nextReadLater, clientUpdatedAt },
+          updatedArticle
+        );
+        return;
+      }
       try {
-        await api.setArticleReadLater(article.id, nextReadLater);
-      } catch {
+        await api.setArticleReadLater(article.id, nextReadLater, clientUpdatedAt);
+        if (canUseOffline) void upsertOfflineArticles([updatedArticle]);
+      } catch (err) {
+        if (isNetworkError(err) && canUseOffline) {
+          setIsOnline(false);
+          await queueOfflineOp(
+            { kind: 'read_later', articleId: article.id, isReadLater: nextReadLater, clientUpdatedAt },
+            updatedArticle
+          );
+          return;
+        }
         setArticles((prev) =>
           prev.map((a) => (a.id === article.id ? { ...a, isReadLater: !nextReadLater } : a))
         );
@@ -765,7 +1536,7 @@ export const App: React.FC = () => {
         }));
       }
     },
-    [pushToast]
+    [pushToast, isOnline, canUseOffline, queueOfflineOp]
   );
 
   const autoExtractAttemptedRef = useRef<Set<string>>(new Set());
@@ -891,7 +1662,7 @@ export const App: React.FC = () => {
           activeStream.type === 'dashboard' ||
           effectiveViewMode === 'card' ||
           effectiveViewMode === 'magazine' ||
-          (isMobile && effectiveViewMode === 'column')
+          (isMobile && (effectiveViewMode === 'column' || effectiveViewMode === 'list'))
         ) {
           setOverlayOpen(true);
         } else if (effectiveViewMode === 'list') {
@@ -909,6 +1680,10 @@ export const App: React.FC = () => {
     (index: number) => {
       const article = articles[index];
       if (!article) return;
+      if (isMobile) {
+        selectArticleAt(index, true);
+        return;
+      }
       setSelectedIndex(index);
       if (expandedArticleId === article.id) {
         setExpandedArticleId(null);
@@ -919,7 +1694,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [articles, expandedArticleId, preferences.markReadOnOpen, setArticleReadState]
+    [articles, expandedArticleId, isMobile, selectArticleAt, preferences.markReadOnOpen, setArticleReadState]
   );
 
   const handleUndoMarkAllRead = useCallback(
@@ -968,15 +1743,34 @@ export const App: React.FC = () => {
   );
 
   const executeMarkAllRead = useCallback(
-    async (targetStream: StreamTarget, targetTitle: string) => {
+    async (targetStream: StreamTarget, targetTitle: string, olderThanMs?: number) => {
       if (targetStream.type === 'dashboard') return;
       const isActiveStream = streamKey(targetStream) === streamKey(activeStream);
       if (isActiveStream) {
-        setArticles((prev) => prev.map((a) => ({ ...a, isRead: true })));
+        setArticles((prev) =>
+          prev.map((a) =>
+            olderThanMs === undefined || a.publishedAt <= olderThanMs ? { ...a, isRead: true } : a
+          )
+        );
+      }
+      const clientUpdatedAt = Date.now();
+      if (!isOnline && canUseOffline) {
+        await queueOfflineOp({
+          kind: 'mark_all_read',
+          stream: targetStream,
+          olderThanMs,
+          clientUpdatedAt,
+        });
+        pushToast(
+          olderThanMs !== undefined
+            ? `Queued mark older than 30d read in ${targetTitle} (offline)`
+            : `Queued mark all read in ${targetTitle} (offline)`
+        );
+        return;
       }
       try {
-        const res = await api.markAllRead(targetStream);
-        if (isActiveStream) {
+        const res = await api.markAllRead(targetStream, olderThanMs, clientUpdatedAt);
+        if (isActiveStream && olderThanMs === undefined) {
           await refreshSidebar();
           if (
             preferences.filterMode === 'unread' &&
@@ -992,13 +1786,17 @@ export const App: React.FC = () => {
           await Promise.all([refreshSidebar(), loadArticles(null, false)]);
         }
         const undoPayload = res.undo;
+        const message =
+          olderThanMs !== undefined
+            ? `Marked articles older than 30 days read in ${targetTitle}`
+            : `Marked all read in ${targetTitle}`;
         if (undoPayload) {
           setLastMarkAllUndo({
             streamKey: streamKey(targetStream),
             title: targetTitle,
             undo: undoPayload,
           });
-          pushToast(`Marked all read in ${targetTitle}`, {
+          pushToast(message, {
             durationMs: 10_000,
             action: {
               label: 'Undo',
@@ -1008,14 +1806,24 @@ export const App: React.FC = () => {
             },
           });
         } else {
-          pushToast(`Marked all read in ${targetTitle}`);
+          pushToast(message);
         }
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Failed to mark all as read');
         await Promise.all([refreshSidebar(), loadArticles(null, false)]);
       }
     },
-    [activeStream, preferences.filterMode, refreshSidebar, pushToast, handleUndoMarkAllRead, loadArticles]
+    [
+      activeStream,
+      preferences.filterMode,
+      refreshSidebar,
+      pushToast,
+      handleUndoMarkAllRead,
+      loadArticles,
+      isOnline,
+      canUseOffline,
+      queueOfflineOp,
+    ]
   );
 
   const getStreamUnreadEstimate = useCallback(
@@ -1052,12 +1860,26 @@ export const App: React.FC = () => {
         return;
       }
       if (count > 20 || (approximate && count >= 20)) {
+        const cutoffMs = Date.now() - MARK_UNREAD_MAX_AGE_MS;
+        const targetKey = streamKey(targetStream);
         setPendingMarkAllConfirm({
           stream: targetStream,
           title: targetTitle,
           count,
           approximate,
+          olderThan30dCount: null,
+          olderThan30dCutoffMs: cutoffMs,
         });
+        void api
+          .getUnreadOlderCount(targetStream, cutoffMs)
+          .then((res) => {
+            setPendingMarkAllConfirm((curr) =>
+              curr && streamKey(curr.stream) === targetKey
+                ? { ...curr, olderThan30dCount: res.count, olderThan30dCutoffMs: res.cutoffMs }
+                : curr
+            );
+          })
+          .catch(() => {});
         return;
       }
       await executeMarkAllRead(targetStream, targetTitle);
@@ -1110,28 +1932,35 @@ export const App: React.FC = () => {
     setRefreshing(true);
     try {
       if (activeStream.type === 'feed') {
-        const res = await api.refreshFeed(activeStream.id);
-        setSidebar(res.sidebar);
-        if (res.result.error) {
-          pushToast(`Feed error: ${res.result.error}`);
-        } else if (res.result.newArticlesCount > 0) {
-          pushToast(
-            `${res.result.newArticlesCount} new article${res.result.newArticlesCount === 1 ? '' : 's'}`
-          );
-        } else if (res.result.skippedFresh) {
-          const minsAgo =
-            typeof res.result.lastFetchedAt === 'number'
-              ? Math.max(0, Math.round((Date.now() - res.result.lastFetchedAt) / 60_000))
-              : null;
-          pushToast(
-            minsAgo === null
-              ? 'Feed is up to date'
-              : minsAgo < 1
-              ? 'Up to date (checked just now)'
-              : `Up to date (checked ${minsAgo}m ago)`
-          );
+        const currentSub = sidebar.subscriptions.find((s) => s.feedId === activeStream.id);
+        if (currentSub?.kind === 'newsletter') {
+          const snap = await api.getSidebar();
+          setSidebar(snap);
+          pushToast('Checked for new newsletter issues');
         } else {
-          pushToast('Feed is up to date');
+          const res = await api.refreshFeed(activeStream.id);
+          setSidebar(res.sidebar);
+          if (res.result.error) {
+            pushToast(`Feed error: ${res.result.error}`);
+          } else if (res.result.newArticlesCount > 0) {
+            pushToast(
+              `${res.result.newArticlesCount} new article${res.result.newArticlesCount === 1 ? '' : 's'}`
+            );
+          } else if (res.result.skippedFresh) {
+            const minsAgo =
+              typeof res.result.lastFetchedAt === 'number'
+                ? Math.max(0, Math.round((Date.now() - res.result.lastFetchedAt) / 60_000))
+                : null;
+            pushToast(
+              minsAgo === null
+                ? 'Feed is up to date'
+                : minsAgo < 1
+                ? 'Up to date (checked just now)'
+                : `Up to date (checked ${minsAgo}m ago)`
+            );
+          } else {
+            pushToast('Feed is up to date');
+          }
         }
       } else {
         const folderId = activeStream.type === 'folder' ? activeStream.id : null;
@@ -1176,7 +2005,7 @@ export const App: React.FC = () => {
     } finally {
       setRefreshing(false);
     }
-  }, [refreshing, activeStream, loadArticles, pushToast]);
+  }, [refreshing, activeStream, sidebar.subscriptions, loadArticles, pushToast]);
 
   // Re-sync account preferences & sidebar across devices when tab becomes visible
   useEffect(() => {
@@ -1261,19 +2090,65 @@ export const App: React.FC = () => {
     if (activeStream.type === 'dashboard') {
       return overlayOpen && selectedArticle ? selectedArticle.id : null;
     }
-    if (effectiveViewMode === 'list') {
-      return expandedArticleId;
-    }
     if (
       effectiveViewMode === 'card' ||
       effectiveViewMode === 'magazine' ||
-      (isMobile && effectiveViewMode === 'column')
+      (isMobile && (effectiveViewMode === 'column' || effectiveViewMode === 'list'))
     ) {
       return overlayOpen && selectedArticle ? selectedArticle.id : null;
+    }
+    if (effectiveViewMode === 'list') {
+      return expandedArticleId;
     }
     // Desktop Column or Expanded view: active selected article
     return selectedArticle ? selectedArticle.id : null;
   }, [activeStream.type, effectiveViewMode, expandedArticleId, overlayOpen, selectedArticle, isMobile]);
+
+  // Lazy-hydrate R2 article body when opening an article loaded as metadata-only
+  useEffect(() => {
+    if (!user || !openArticleId) return;
+    const target = articles.find((a) => a.id === openArticleId);
+    if (!target || target.bodyLoaded !== false) return;
+    if (inFlightBodyIdsRef.current.has(openArticleId)) return;
+
+    inFlightBodyIdsRef.current.add(openArticleId);
+    void api
+      .getArticleById(openArticleId)
+      .then(({ article: hydrated }) => {
+        setArticles((prev) =>
+          prev.map((a) =>
+            a.id === hydrated.id
+              ? {
+                  ...a,
+                  contentHtml: hydrated.contentHtml,
+                  fullContentHtml: hydrated.fullContentHtml,
+                  hasContent: hydrated.hasContent,
+                  hasFullContent: hydrated.hasFullContent,
+                  bodyLoaded: true,
+                }
+              : a
+          )
+        );
+        if (canUseOffline) {
+          void upsertOfflineArticles([hydrated]);
+        }
+      })
+      .catch(() => {
+        // Fallback to summary if offline or body fetch fails
+      })
+      .finally(() => {
+        inFlightBodyIdsRef.current.delete(openArticleId);
+      });
+  }, [user, openArticleId, articles, canUseOffline]);
+
+  // When switching into Expanded view while current items only loaded metadata, hydrate bodies
+  useEffect(() => {
+    if (!user || activeStream.type === 'dashboard') return;
+    if (effectiveViewMode !== 'expanded') return;
+    if (articles.some((a) => a.bodyLoaded === false)) {
+      void loadArticles(null, false, true);
+    }
+  }, [user, activeStream.type, effectiveViewMode, articles, loadArticles]);
 
   // Auto-extract opened article when its feed has "Always extract" enabled
   useEffect(() => {
@@ -1285,7 +2160,18 @@ export const App: React.FC = () => {
 
   // Active reading target for click & dwell-time telemetry (writes to ANALYTICS_DB)
   const activeReadingTarget: ActiveReadingTarget | null = useMemo(() => {
-    if (!user || showPricing || showAdmin || showMarketingHome || !openArticleId) return null;
+    if (
+      !user ||
+      showPricing ||
+      showAdmin ||
+      showPreferences ||
+      showDesignSystem ||
+      profileHandle ||
+      showMarketingHome ||
+      !openArticleId
+    ) {
+      return null;
+    }
     const art = articles.find((a) => a.id === openArticleId);
     if (!art) return null;
     const surface: TelemetrySurface = overlayOpen
@@ -1294,15 +2180,37 @@ export const App: React.FC = () => {
         ? 'dashboard'
         : effectiveViewMode;
     return { articleId: art.id, feedId: art.feedId, surface };
-  }, [user, showPricing, showAdmin, openArticleId, articles, overlayOpen, activeStream.type, effectiveViewMode]);
+  }, [
+    user,
+    showPricing,
+    showAdmin,
+    showPreferences,
+    showDesignSystem,
+    profileHandle,
+    showMarketingHome,
+    openArticleId,
+    articles,
+    overlayOpen,
+    activeStream.type,
+    effectiveViewMode,
+  ]);
 
-  const telemetry = useReadingTelemetry(Boolean(user), activeReadingTarget);
+  const telemetry = useReadingTelemetry(Boolean(user) && !demoMode, activeReadingTarget);
   const telemetryRef = useRef(telemetry);
   telemetryRef.current = telemetry;
 
   // Sync reader state -> browser URL (pushState on navigation, replaceState on initial normalization & search typing)
   useEffect(() => {
-    if (showPricing || showAdmin || showMarketingHome) return;
+    if (
+      demoMode ||
+      showPricing ||
+      showAdmin ||
+      showPreferences ||
+      showDesignSystem ||
+      profileHandle ||
+      showMarketingHome
+    )
+      return;
     if (!user || !sidebarLoaded || loadingArticles) return;
     if (pendingArticleIdRef.current !== null) return;
     if (isApplyingPopstateRef.current) {
@@ -1331,8 +2239,12 @@ export const App: React.FC = () => {
     }
     hasNormalizedUrlRef.current = true;
   }, [
+    demoMode,
     showPricing,
     showAdmin,
+    showPreferences,
+    showDesignSystem,
+    profileHandle,
     showMarketingHome,
     user,
     sidebarLoaded,
@@ -1347,8 +2259,28 @@ export const App: React.FC = () => {
 
   // Keep document <title> in sync with active article & stream
   useEffect(() => {
+    if (profileHandle) {
+      document.title = `@${profileHandle} · Wellspring Reader`;
+      return;
+    }
     if (showAdmin) {
       document.title = 'Admin · Wellspring';
+      return;
+    }
+    if (showPreferences) {
+      document.title = 'Settings · Wellspring Reader';
+      return;
+    }
+    if (import.meta.env.DEV && showDesignSystem) {
+      document.title = 'Design System · Wellspring';
+      return;
+    }
+    if (showHelp) {
+      document.title = 'Help Center · Wellspring Reader';
+      return;
+    }
+    if (legalDoc) {
+      document.title = `${legalDoc === 'privacy' ? 'Privacy Policy' : 'Terms of Service'} · Wellspring Reader`;
       return;
     }
     if (showPricing) {
@@ -1361,7 +2293,13 @@ export const App: React.FC = () => {
     }
     if (!user) {
       document.title = showAuthScreen
-        ? `${authInitialMode === 'register' ? 'Create account' : 'Sign in'} · Wellspring Reader`
+        ? `${
+            authInitialMode === 'register'
+              ? 'Create account'
+              : authInitialMode === 'forgot' || authInitialMode === 'reset'
+              ? 'Reset password'
+              : 'Sign in'
+          } · Wellspring Reader`
         : 'Wellspring Reader — Calm, fast RSS for the open web';
       return;
     }
@@ -1371,7 +2309,7 @@ export const App: React.FC = () => {
     } else {
       document.title = `${streamTitle} · Wellspring`;
     }
-  }, [showAdmin, showPricing, showMarketingHome, showAuthScreen, authInitialMode, user, openArticleId, articles, streamTitle]);
+  }, [profileHandle, showAdmin, showPreferences, showDesignSystem, showHelp, legalDoc, showPricing, showMarketingHome, showAuthScreen, authInitialMode, user, openArticleId, articles, streamTitle]);
 
   const hasBlockingModal = Boolean(
     quickAccessScope ||
@@ -1379,6 +2317,7 @@ export const App: React.FC = () => {
       showAddFeed ||
       showRules ||
       showPreferences ||
+      showDesignSystem ||
       tagPopoverArticleId ||
       pendingMarkAllConfirm
   );
@@ -1429,8 +2368,13 @@ export const App: React.FC = () => {
   useMarkReadOnScroll({
     enabled:
       Boolean(user) &&
+      !showHelp &&
+      !legalDoc &&
       !showPricing &&
       !showAdmin &&
+      !showPreferences &&
+      !showDesignSystem &&
+      !profileHandle &&
       !showMarketingHome &&
       preferences.markReadOnScroll &&
       activeStream.type !== 'dashboard' &&
@@ -1442,9 +2386,40 @@ export const App: React.FC = () => {
     onMarkBatchRead: handleMarkScrollRead,
   });
 
+  // Global Cmd+, / Ctrl+, shortcut to open or close Settings from anywhere in the signed-in app
+  useEffect(() => {
+    if (!user || showMarketingHome) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!isOpenSettingsShortcut(e)) return;
+      e.preventDefault();
+      setQuickAccessScope(null);
+      setShowAddFeed(false);
+      setShowRules(false);
+      setShowShortcuts(false);
+      setTagPopoverArticleId(null);
+      setOverlayOpen(false);
+      if (showPreferences) {
+        closeStandaloneToReader();
+      } else {
+        openSettingsPage('/settings');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [user, showMarketingHome, showPreferences, closeStandaloneToReader, openSettingsPage]);
+
   // Full keyboard shortcut wiring
   useKeyboardShortcuts({
-    enabled: Boolean(user) && !showPricing && !showAdmin && !showMarketingHome,
+    enabled:
+      Boolean(user) &&
+      !showHelp &&
+      !legalDoc &&
+      !showPricing &&
+      !showAdmin &&
+      !showPreferences &&
+      !showDesignSystem &&
+      !profileHandle &&
+      !showMarketingHome,
     hasModalOpen: hasBlockingModal,
     hasArticleOverlayOpen: overlayOpen,
     onChordChange: setActiveChord,
@@ -1504,7 +2479,8 @@ export const App: React.FC = () => {
       if (
         activeStream.type === 'dashboard' ||
         effectiveViewMode === 'card' ||
-        effectiveViewMode === 'magazine'
+        effectiveViewMode === 'magazine' ||
+        (isMobile && (effectiveViewMode === 'column' || effectiveViewMode === 'list'))
       ) {
         if (overlayOpen) setOverlayOpen(false);
         else selectArticleAt(idx, true);
@@ -1530,7 +2506,8 @@ export const App: React.FC = () => {
       if (
         activeStream.type === 'dashboard' ||
         effectiveViewMode === 'card' ||
-        effectiveViewMode === 'magazine'
+        effectiveViewMode === 'magazine' ||
+        (isMobile && (effectiveViewMode === 'column' || effectiveViewMode === 'list'))
       ) {
         if (!overlayOpen) setOverlayOpen(true);
       } else if (effectiveViewMode === 'list' && expandedArticleId !== selectedArticle.id) {
@@ -1690,110 +2667,199 @@ export const App: React.FC = () => {
     [sidebar.subscriptions, navigateToStream, pushToast]
   );
 
+  // Suppress loading spinner flash on fast stream switches (< 150ms)
+  useEffect(() => {
+    if (!loadingArticles) {
+      setShowLoadingSpinner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowLoadingSpinner(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [loadingArticles]);
+
+  if (showHelp && !user) {
+    return (
+      <div key="page-help" className="page-transition-enter min-h-[100dvh]">
+        <Suspense fallback={<PageSuspenseFallback />}>
+          <HelpPage
+            user={null}
+            onBack={() => openHomePage(false)}
+            onOpenPricing={openPricingPage}
+            onOpenLegal={openLegalPage}
+          />
+        </Suspense>
+        <ToastStack toasts={toasts} activeChord={null} />
+      </div>
+    );
+  }
+
+  if (legalDoc) {
+    return (
+      <div key={`page-legal-${legalDoc}`} className="page-transition-enter min-h-[100dvh]">
+        <Suspense fallback={<PageSuspenseFallback />}>
+          <LegalPage
+            doc={legalDoc}
+            user={user}
+            onSelectDoc={openLegalPage}
+            onOpenPricing={openPricingPage}
+            onOpenHelp={() => openHelpPage('/help')}
+            onBack={() => (user ? closeStandaloneToReader() : openHomePage(false))}
+          />
+        </Suspense>
+        <ToastStack toasts={toasts} activeChord={null} />
+      </div>
+    );
+  }
+
   if (showPricing) {
     return (
-      <>
-        <PricingPage
-          user={user}
-          onBackToReader={closeStandaloneToReader}
-          onGoToHome={() => openHomePage(Boolean(user))}
-          onGoToAuth={openAuthPage}
-          onSelectPlan={(plan) => {
-            if (!user) {
-              openAuthPage('register');
-              return;
-            }
-            if (plan === user.plan) {
-              closeStandaloneToReader();
-              return;
-            }
-            if (devPlanSwitchEnabled) {
-              void handleSwitchDevPlan(plan);
-              return;
-            }
-            const label = plan === 'plus' ? 'Plus' : plan === 'pro' ? 'Pro' : 'Free';
-            pushToast(`${label} annual checkout coming soon`);
-          }}
-        />
+      <div key="page-pricing" className="page-transition-enter min-h-[100dvh]">
+        <Suspense fallback={<PageSuspenseFallback />}>
+          <PricingPage
+            user={user}
+            onBackToReader={closeStandaloneToReader}
+            onGoToHome={() => openHomePage(Boolean(user))}
+            onGoToAuth={openAuthPage}
+            onOpenLegal={openLegalPage}
+            onOpenHelp={() => openHelpPage('/help')}
+            onSelectPlan={(plan) => {
+              if (!user) {
+                openAuthPage('register');
+                return;
+              }
+              if (plan === user.plan) {
+                closeStandaloneToReader();
+                return;
+              }
+              if (devPlanSwitchEnabled) {
+                void handleSwitchDevPlan(plan);
+                return;
+              }
+              const label = plan === 'plus' ? 'Plus' : plan === 'pro' ? 'Pro' : 'Free';
+              pushToast(`${label} annual checkout coming soon`);
+            }}
+          />
+        </Suspense>
         <ToastStack toasts={toasts} activeChord={null} />
-      </>
+      </div>
     );
   }
 
   if (showMarketingHome) {
     return (
-      <>
-        <HomePage
-          user={user}
-          onGoToAuth={openAuthPage}
-          onOpenPricing={openPricingPage}
-          onOpenReader={closeStandaloneToReader}
-        />
+      <div key="page-home" className="page-transition-enter min-h-[100dvh]">
+        <Suspense fallback={<PageSuspenseFallback />}>
+          <HomePage
+            user={user}
+            onGoToAuth={openAuthPage}
+            onOpenPricing={openPricingPage}
+            onOpenLegal={openLegalPage}
+            onOpenHelp={() => openHelpPage('/help')}
+            onOpenReader={closeStandaloneToReader}
+            onStartDemo={() => void enterDemoMode(true)}
+          />
+        </Suspense>
         <ToastStack toasts={toasts} activeChord={null} />
-      </>
-    );
-  }
-
-  if (!authChecked) {
-    return (
-      <div
-        className="h-screen flex items-center justify-center"
-        style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
-      >
-        <Loader2 className="w-5 h-5 animate-spin" />
       </div>
     );
   }
 
+  if (!authChecked) {
+    return <PageSuspenseFallback />;
+  }
+
   if (!user) {
+    if (profileHandle) {
+      return (
+        <div key={`page-profile-${profileHandle}`} className="page-transition-enter min-h-[100dvh]">
+          <Suspense fallback={<PageSuspenseFallback />}>
+            <ProfilePage
+              handle={profileHandle}
+              viewer={null}
+              subscribedFeedUrls={new Set<string>()}
+              onFollowFeed={async () => false}
+              onBackToReader={closeStandaloneToReader}
+              onOpenSettingsAccount={() => openAuthPage('login')}
+              onGoToHome={() => openHomePage(false)}
+              onGoToAuth={openAuthPage}
+            />
+          </Suspense>
+          <ToastStack toasts={toasts} activeChord={null} />
+        </div>
+      );
+    }
     if (!showAuthScreen) {
       return (
-        <HomePage
-          user={null}
-          onGoToAuth={openAuthPage}
-          onOpenPricing={openPricingPage}
-          onOpenReader={closeStandaloneToReader}
-        />
+        <div key="page-home-guest" className="page-transition-enter min-h-[100dvh]">
+          <Suspense fallback={<PageSuspenseFallback />}>
+            <HomePage
+              user={null}
+              onGoToAuth={openAuthPage}
+              onOpenPricing={openPricingPage}
+              onOpenLegal={openLegalPage}
+              onOpenHelp={() => openHelpPage('/help')}
+              onOpenReader={closeStandaloneToReader}
+              onStartDemo={() => void enterDemoMode(true)}
+            />
+          </Suspense>
+        </div>
       );
     }
     return (
-      <AuthScreen
-        key={authInitialMode}
-        initialMode={authInitialMode}
-        onOpenHome={() => openHomePage(false)}
-        onOpenPricing={openPricingPage}
-        onModeChange={(nextMode) => {
-          setAuthInitialMode(nextMode);
-          const nextPath = nextMode === 'register' ? '/signup' : '/login';
-          if (window.location.pathname !== nextPath) {
-            window.history.replaceState(null, '', nextPath);
-          }
-        }}
-        onAuthenticated={(u) => {
-          setShowAuthScreen(false);
-          setShowMarketingHome(false);
-          setUser(u);
-          setPreferences(u.preferences);
-        }}
-      />
+      <div key={`page-auth-${authInitialMode}`} className="page-transition-enter min-h-[100dvh]">
+        <Suspense fallback={<PageSuspenseFallback />}>
+          <AuthScreen
+            key={authInitialMode}
+            initialMode={authInitialMode}
+            onOpenHome={() => openHomePage(false)}
+            onOpenPricing={openPricingPage}
+            onOpenLegal={openLegalPage}
+            onModeChange={(nextMode) => {
+              setAuthInitialMode(nextMode);
+              const nextPath =
+                nextMode === 'register'
+                  ? '/signup'
+                  : nextMode === 'forgot'
+                  ? '/forgot-password'
+                  : nextMode === 'reset'
+                  ? '/reset-password'
+                  : '/login';
+              if (window.location.pathname !== nextPath) {
+                window.history.replaceState(null, '', nextPath);
+              }
+            }}
+            onAuthenticated={(u) => {
+              setShowAuthScreen(false);
+              setShowMarketingHome(false);
+              setUser(u);
+              setPreferences(u.preferences);
+              if (window.location.pathname === '/reset-password') {
+                window.history.replaceState(null, '', '/all');
+              }
+            }}
+          />
+        </Suspense>
+      </div>
     );
   }
 
   if (showAdmin) {
     return (
-      <>
-        <AdminPage
-          user={user}
-          onBackToReader={closeStandaloneToReader}
-          onSelfUserUpdated={async () => {
-            const res = await api.me();
-            if (res.user) setUser(res.user);
-            await Promise.all([refreshSidebar(), loadArticles(null, false)]);
-          }}
-          onToast={pushToast}
-        />
+      <div key="page-admin" className="page-transition-enter min-h-[100dvh]">
+        <Suspense fallback={<PageSuspenseFallback />}>
+          <AdminPage
+            user={user}
+            onBackToReader={closeStandaloneToReader}
+            onSelfUserUpdated={async () => {
+              const res = await api.me();
+              if (res.user) setUser(res.user);
+              await Promise.all([refreshSidebar(), loadArticles(null, false)]);
+            }}
+            onToast={pushToast}
+          />
+        </Suspense>
         <ToastStack toasts={toasts} activeChord={null} />
-      </>
+      </div>
     );
   }
 
@@ -1832,7 +2898,7 @@ export const App: React.FC = () => {
     hasMore,
     loadingMore,
     onLoadMore: () => {
-      if (nextCursor) void loadArticles(nextCursor, true);
+      if (nextCursor && !loadingMoreRef.current) void loadArticles(nextCursor, true);
     },
   };
 
@@ -1976,18 +3042,21 @@ export const App: React.FC = () => {
       setMobileSidebarOpen(false);
       setShowRules(true);
     },
-    onOpenPreferences: () => {
-      setMobileSidebarOpen(false);
-      setShowPreferences(true);
-    },
-    onOpenShortcuts: () => {
-      setMobileSidebarOpen(false);
-      setShowShortcuts(true);
-    },
+    onOpenPreferences: () => openSettingsPage('/settings'),
+    onOpenFeedSettings: () => openSettingsPage('/settings/feeds'),
     onOpenPricing: openPricingPage,
     onOpenAdmin: openAdminPage,
+    onOpenDesignSystem: import.meta.env.DEV ? () => openDesignSystemPage('/design-system') : undefined,
     onLogout: async () => {
       setMobileSidebarOpen(false);
+      if (demoMode) {
+        exitDemoMode('home');
+        return;
+      }
+      await clearOfflineCache();
+      setOfflineCachedCount(0);
+      setOfflinePendingCount(0);
+      setOfflineLastSyncedAt(null);
       await api.logout();
       setUser(null);
       setSidebar(EMPTY_SIDEBAR);
@@ -1998,130 +3067,520 @@ export const App: React.FC = () => {
     },
   };
 
+  const searchScopeLabel =
+    !showPreferences &&
+    !showDesignSystem &&
+    !profileHandle &&
+    (activeStream.type === 'feed' ||
+      activeStream.type === 'folder' ||
+      activeStream.type === 'tag' ||
+      activeStream.type === 'starred' ||
+      activeStream.type === 'read_later')
+      ? streamTitle
+      : null;
+
+  const subscribedFeedUrls = new Set(sidebar.subscriptions.map((s) => s.url));
+
   return (
     <div
-      className="h-[100dvh] flex overflow-hidden"
-      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+      key="page-reader"
+      className="h-[100dvh] flex flex-col overflow-hidden page-transition-enter"
+      style={{
+        backgroundColor: 'var(--shell-frame-bg)',
+        backgroundImage: 'var(--shell-frame-bg-image)',
+        color: 'var(--text-primary)',
+      }}
     >
-      {/* Desktop persistent sidebar */}
-      {!isMobile && !preferences.sidebarCollapsed && <Sidebar {...sidebarProps} />}
+      {/* Darkest top bar spanning full width with centered global search */}
+      <ShellTopBar
+        user={user}
+        sidebarCollapsed={preferences.sidebarCollapsed}
+        activeSearchQuery={searchQuery}
+        searchScopeLabel={searchScopeLabel}
+        onToggleSidebar={() => {
+          if (isMobile) setMobileSidebarOpen((v) => !v);
+          else updatePrefs({ sidebarCollapsed: !preferences.sidebarCollapsed });
+        }}
+        onOpenSearch={() => setQuickAccessScope('all')}
+        onClearSearch={() => setSearchQuery('')}
+        onSaveSearch={(query) => {
+          const name = window.prompt('Name this Smart Stream:', query);
+          if (name && name.trim()) {
+            void sidebarProps.onCreateSavedSearch(name.trim(), query);
+          }
+        }}
+        onOpenAddFeed={sidebarProps.onOpenAddFeed}
+        onOpenHelp={() => openHelpPage('/help')}
+        isHelpActive={showHelp}
+        onOpenAdmin={openAdminPage}
+      />
 
-      {/* Mobile slide-over drawer sidebar */}
-      {isMobile && mobileSidebarOpen && (
-        <div
-          className="fixed inset-0 z-40 flex bg-black/45 modal-backdrop-enter"
-          onClick={() => setMobileSidebarOpen(false)}
-        >
-          <div className="h-full" onClick={(e) => e.stopPropagation()}>
-            <Sidebar
-              {...sidebarProps}
-              isMobileDrawer
-              onCloseMobileDrawer={() => setMobileSidebarOpen(false)}
-            />
+      {/* Shell body: darkest left nav rail + rounded workspace frame */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Darkest left nav bar (desktop md+ only) */}
+        {!isMobile && (
+          <NavRail
+            user={user}
+            sidebar={sidebar}
+            activeStream={activeStream}
+            highlightedSidebarKey={highlightedSidebarKey}
+            sidebarCollapsed={preferences.sidebarCollapsed}
+            isSettingsActive={showPreferences}
+            isProfileActive={Boolean(profileHandle)}
+            isDesignSystemActive={import.meta.env.DEV && showDesignSystem}
+            onSelectStream={(target) => navigateToStream(target)}
+            onExpandSidebar={() => updatePrefs({ sidebarCollapsed: false })}
+            onOpenAddFeed={sidebarProps.onOpenAddFeed}
+            onOpenRules={sidebarProps.onOpenRules}
+            onOpenPreferences={sidebarProps.onOpenPreferences}
+            onOpenProfile={() => {
+              if (user.handle) openProfilePage(user.handle);
+              else openSettingsPage('/settings/account');
+            }}
+            onOpenShortcuts={() => setShowShortcuts(true)}
+            onOpenPricing={openPricingPage}
+            onOpenAdmin={openAdminPage}
+            onOpenDesignSystem={import.meta.env.DEV ? () => openDesignSystemPage('/design-system') : undefined}
+            onLogout={sidebarProps.onLogout}
+          />
+        )}
+
+        {/* Mobile slide-over drawer sidebar */}
+        {isMobile && mobileSidebarOpen && (
+          <div
+            className="fixed inset-0 z-40 flex bg-black/50 modal-backdrop-enter"
+            onClick={() => setMobileSidebarOpen(false)}
+          >
+            <div className="h-full" onClick={(e) => e.stopPropagation()}>
+              <Sidebar
+                {...sidebarProps}
+                isMobileDrawer
+                onCloseMobileDrawer={() => setMobileSidebarOpen(false)}
+              />
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        <TopBar
-          streamTitle={streamTitle}
-          unreadCount={streamUnread}
-          viewMode={effectiveViewMode}
-          filterMode={preferences.filterMode}
-          sortOrder={preferences.sortOrder}
-          activeSearchQuery={searchQuery}
-          searchScopeLabel={
-            activeStream.type === 'feed' ||
-            activeStream.type === 'folder' ||
-            activeStream.type === 'tag' ||
-            activeStream.type === 'starred' ||
-            activeStream.type === 'read_later'
-              ? streamTitle
-              : null
-          }
-          refreshing={refreshing}
-          isDashboard={activeStream.type === 'dashboard'}
-          onToggleSidebar={() => {
-            if (isMobile) setMobileSidebarOpen((v) => !v);
-            else updatePrefs({ sidebarCollapsed: !preferences.sidebarCollapsed });
+        {/* Inner rounded workspace container (transparent so full-window gradient shines through translucent Sidebar) */}
+        <div
+          data-ui-region="Workspace Frame"
+          data-ui-group="shell"
+          className="flex-1 flex min-w-0 min-h-0 overflow-hidden md:mr-1.5 md:mb-1.5 md:rounded-[8px] md:border"
+          style={{
+            backgroundColor: 'transparent',
+            borderColor: 'var(--shell-workspace-border)',
           }}
-          onChangeView={(mode) => void handleChangeViewMode(mode)}
-          onChangeFilter={(filter) => updatePrefs({ filterMode: filter })}
-          onToggleSort={() => {
-            const next = preferences.sortOrder === 'newest' ? 'oldest' : 'newest';
-            updatePrefs({ sortOrder: next });
-            pushToast(next === 'newest' ? 'Sort: Newest first' : 'Sort: Oldest first');
-          }}
-          onOpenSearch={() => setQuickAccessScope('all')}
-          onClearSearch={() => setSearchQuery('')}
-          onSaveSearch={(query) => {
-            const name = window.prompt('Name this Smart Stream:', query);
-            if (name && name.trim()) {
-              void sidebarProps.onCreateSavedSearch(name.trim(), query);
-            }
-          }}
-          feedAlwaysExtract={activeFeedSubscription ? activeFeedSubscription.alwaysExtract : null}
-          onToggleFeedAlwaysExtract={
-            activeFeedSubscription
-              ? () => void toggleFeedAlwaysExtract(activeFeedSubscription.feedId)
-              : undefined
-          }
-          onRefresh={() => void handleRefresh()}
-          onMarkAllRead={() => void handleMarkAllRead()}
-        />
+        >
+          {showPreferences ? (
+            <Suspense fallback={<PageSuspenseFallback />}>
+              <SettingsPage
+                user={user}
+                isDemoMode={demoMode}
+                preferences={preferences}
+                sidebar={sidebar}
+                sidebarCollapsed={preferences.sidebarCollapsed}
+                devPlanSwitchEnabled={devPlanSwitchEnabled}
+                offlineCachedCount={offlineCachedCount}
+                offlinePendingCount={offlinePendingCount}
+                offlineLastSyncedAt={offlineLastSyncedAt}
+                syncingOffline={syncingOffline}
+                onSyncOffline={() => void syncOfflineBundle(true)}
+                onClearOfflineCache={async () => {
+                  await clearOfflineCache();
+                  setOfflineCachedCount(0);
+                  setOfflinePendingCount(0);
+                  setOfflineLastSyncedAt(null);
+                  pushToast('Offline cache cleared');
+                }}
+                onUpdatePreferences={updatePrefs}
+                onSidebarUpdated={(nextSidebar) => setSidebar(nextSidebar)}
+                onOpenAddFeed={sidebarProps.onOpenAddFeed}
+                onOpenFeed={(feedId) => {
+                  closeStandaloneToReader();
+                  navigateToStream({ type: 'feed', id: feedId });
+                }}
+                onUserUpdated={(nextUser) => setUser(nextUser)}
+                onSwitchDevPlan={handleSwitchDevPlan}
+                onOpenPricing={openPricingPage}
+                onOpenPublicProfile={openProfilePage}
+                onLogout={async () => {
+                  setShowPreferences(false);
+                  if (demoMode) {
+                    exitDemoMode('home');
+                    return;
+                  }
+                  await clearOfflineCache();
+                  await api.logout();
+                  setUser(null);
+                  setSidebar(EMPTY_SIDEBAR);
+                  setArticles([]);
+                  setSidebarLoaded(false);
+                  setOfflineCachedCount(0);
+                  setOfflinePendingCount(0);
+                  setOfflineLastSyncedAt(null);
+                  setShowMarketingHome(false);
+                  setShowAuthScreen(false);
+                  window.history.replaceState(null, '', '/');
+                }}
+                onAccountDeleted={async () => {
+                  setShowPreferences(false);
+                  await clearOfflineCache();
+                  setUser(null);
+                  setSidebar(EMPTY_SIDEBAR);
+                  setArticles([]);
+                  setSidebarLoaded(false);
+                  setOfflineCachedCount(0);
+                  setOfflinePendingCount(0);
+                  setOfflineLastSyncedAt(null);
+                  setShowMarketingHome(false);
+                  setShowAuthScreen(false);
+                  window.history.replaceState(null, '', '/');
+                  pushToast('Your account has been permanently deleted');
+                }}
+                onBackToReader={closeStandaloneToReader}
+                onToast={pushToast}
+              />
+            </Suspense>
+          ) : showHelp ? (
+            <Suspense fallback={<PageSuspenseFallback />}>
+              <HelpPage
+                user={user}
+                embedded
+                sidebarCollapsed={preferences.sidebarCollapsed}
+                onBack={closeStandaloneToReader}
+                onOpenPricing={openPricingPage}
+                onOpenLegal={openLegalPage}
+                onOpenSettings={(path) => openSettingsPage(path)}
+              />
+            </Suspense>
+          ) : import.meta.env.DEV && showDesignSystem && DesignSystemPage ? (
+            <Suspense fallback={<PageSuspenseFallback />}>
+              <DesignSystemPage
+                preferences={preferences}
+                sidebarCollapsed={preferences.sidebarCollapsed}
+                onUpdatePreferences={updatePrefs}
+                onBackToReader={closeStandaloneToReader}
+                onToast={pushToast}
+              />
+            </Suspense>
+          ) : (
+            <>
+              {/* Desktop persistent sidebar with smooth slide-collapse motion */}
+              {!isMobile && (
+                <div
+                  className="sidebar-collapse-shell"
+                  data-collapsed={preferences.sidebarCollapsed ? 'true' : 'false'}
+                  aria-hidden={preferences.sidebarCollapsed || undefined}
+                  inert={preferences.sidebarCollapsed || undefined}
+                >
+                  <div className="sidebar-collapse-inner">
+                    <Sidebar {...sidebarProps} />
+                  </div>
+                </div>
+              )}
+
+              {profileHandle ? (
+                <Suspense fallback={<PageSuspenseFallback />}>
+                  <ProfilePage
+                    key={`profile-${profileHandle}`}
+                    handle={profileHandle}
+                    viewer={user}
+                    embedded
+                    subscribedFeedUrls={subscribedFeedUrls}
+                    onFollowFeed={async (feedUrl: string, feedId: string) => {
+                      try {
+                        const res = await api.subscribeFeed({ url: feedUrl });
+                        setSidebar(res.sidebar);
+                        telemetry.trackSubscribe(res.feedId || feedId, 'suggestions');
+                        pushToast(`Subscribed to ${res.title} (${res.newArticlesCount} new articles)`);
+                        return true;
+                      } catch (err) {
+                        pushToast(err instanceof Error ? err.message : 'Failed to subscribe');
+                        return false;
+                      }
+                    }}
+                    onBackToReader={closeStandaloneToReader}
+                    onOpenSettingsAccount={() => openSettingsPage('/settings/account')}
+                    onGoToHome={() => openHomePage(true)}
+                    onGoToAuth={openAuthPage}
+                  />
+                </Suspense>
+              ) : (
+                <div
+                  className="flex-1 flex flex-col min-w-0 h-full overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+                >
+                  <TopBar
+                  streamTitle={streamTitle}
+                  streamIcon={streamIcon}
+                  newsletterAddress={
+                    activeFeedSubscription?.kind === 'newsletter'
+                      ? activeFeedSubscription.newsletterAddress ?? null
+                      : null
+                  }
+                  onCopyNewsletterAddress={
+                    activeFeedSubscription?.newsletterAddress
+                      ? () => {
+                          void navigator.clipboard
+                            .writeText(activeFeedSubscription.newsletterAddress!)
+                            .then(() =>
+                              pushToast(`Copied ${activeFeedSubscription.newsletterAddress}`)
+                            )
+                            .catch(() => pushToast('Could not copy newsletter address'));
+                        }
+                      : undefined
+                  }
+                  unreadCount={streamUnread}
+                  viewMode={effectiveViewMode}
+                  filterMode={preferences.filterMode}
+                  sortOrder={preferences.sortOrder}
+                  refreshing={refreshing}
+                  isDashboard={activeStream.type === 'dashboard'}
+                  onChangeView={(mode) => void handleChangeViewMode(mode)}
+                  onChangeFilter={(filter) => updatePrefs({ filterMode: filter })}
+                  onToggleSort={() => {
+                    const next = preferences.sortOrder === 'newest' ? 'oldest' : 'newest';
+                    updatePrefs({ sortOrder: next });
+                    pushToast(next === 'newest' ? 'Sort: Newest first' : 'Sort: Oldest first');
+                  }}
+                  feedAlwaysExtract={
+                    activeFeedSubscription && activeFeedSubscription.kind !== 'newsletter'
+                      ? activeFeedSubscription.alwaysExtract
+                      : null
+                  }
+                  onToggleFeedAlwaysExtract={
+                    activeFeedSubscription && activeFeedSubscription.kind !== 'newsletter'
+                      ? () => void toggleFeedAlwaysExtract(activeFeedSubscription.feedId)
+                      : undefined
+                  }
+                  onRefresh={() => void handleRefresh()}
+                  onMarkAllRead={() => void handleMarkAllRead()}
+                />
+
+        {demoMode && (
+          <div
+            data-ui-region="Status Banner"
+            data-ui-group="stream"
+            className="px-3 sm:px-4 py-1.5 border-b flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+            style={{
+              backgroundColor: 'var(--accent-subtle)',
+              borderColor: 'var(--border)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+              <span className="truncate">
+                <strong>Interactive Demo</strong> · Local copy only — changes reset on reload
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void resetDemoMode()}
+                className="touch-action-btn inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exitDemoMode('signup')}
+                className="touch-action-btn px-2.5 py-1 rounded text-[11px] font-medium text-white cursor-pointer hover:opacity-90"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                Create free account
+              </button>
+              <button
+                type="button"
+                onClick={() => exitDemoMode('home')}
+                className="touch-action-btn px-2 py-1 rounded text-[11px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Exit
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isOnline && !demoMode && (
+          <div
+            data-ui-region="Status Banner"
+            data-ui-group="stream"
+            className="px-3 sm:px-4 py-1.5 border-b flex items-center justify-between gap-2 text-xs shrink-0"
+            style={{
+              backgroundColor: 'var(--bg-chrome)',
+              borderColor: 'var(--border)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <WifiOff className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--star)' }} />
+              <span className="truncate">
+                {canUseOffline
+                  ? 'Offline · Showing cached articles'
+                  : 'Offline · Reconnect to continue (offline reading is a Plus & Pro feature)'}
+              </span>
+            </div>
+            {offlinePendingCount > 0 && (
+              <span
+                className="px-1.5 py-0.5 rounded text-[11px] font-medium tabular-nums shrink-0"
+                style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
+              >
+                {offlinePendingCount} queued
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Main reading area */}
         <main
           ref={mainScrollRef}
+          data-ui-region="Reading Canvas"
+          data-ui-group="stream"
           style={{ overflowAnchor: 'none' }}
           className={`flex-1 min-h-0 ${
-            activeStream.type !== 'dashboard' && effectiveViewMode === 'column'
+            activeStream.type !== 'dashboard' && renderedViewMode === 'column'
               ? 'overflow-hidden'
               : 'overflow-y-auto'
           }`}
         >
           {activeStream.type === 'dashboard' ? (
-            <DashboardView
-              sidebar={sidebar}
-              articles={articles}
-              onNavigate={(target) => navigateToStream(target)}
-              onSelectArticle={(idx) => selectArticleAt(idx, true)}
-              onOpenPopularArticle={(popular: PopularArticle) => {
-                const existingIdx = articles.findIndex((a) => a.id === popular.articleId);
-                if (existingIdx >= 0) {
-                  selectArticleAt(existingIdx, true);
-                  return;
+            <div key="view-dashboard" className="view-transition-enter">
+              <Suspense
+                fallback={
+                  <div className="py-20 flex justify-center" style={{ color: 'var(--text-muted)' }}>
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  </div>
                 }
-                telemetry.trackArticleOpen(popular.articleId, popular.feedId, 'popular');
-                telemetry.trackOutboundClick(popular.articleId, popular.feedId, 'popular');
-                openUrlInNewTab(popular.url, false);
-              }}
-              onFollowFeed={async (feedUrl: string, feedId: string | null) => {
-                try {
-                  const res = await api.subscribeFeed({ url: feedUrl });
-                  setSidebar(res.sidebar);
-                  telemetry.trackSubscribe(res.feedId || feedId || feedUrl, 'suggestions');
-                  pushToast(`Subscribed to ${res.title} (${res.newArticlesCount} new articles)`);
-                  return true;
-                } catch (err) {
-                  pushToast(err instanceof Error ? err.message : 'Failed to subscribe');
-                  return false;
-                }
-              }}
-              onToggleRead={(a) => void setArticleReadState(a, !a.isRead)}
-              onToggleStar={(a) => void toggleStar(a)}
-              onToggleReadLater={(a) => void toggleReadLater(a)}
-              onOpenAddFeed={() => setShowAddFeed(true)}
-              onLoadStarterPack={() => void handleLoadStarterPack()}
-              loadingStarter={loadingStarter}
-            />
-          ) : loadingArticles ? (
-            <div className="py-20 flex items-center justify-center gap-2 text-sm" style={{ color: 'var(--text-muted)' }}>
+              >
+                <DashboardView
+                sidebar={sidebar}
+                articles={articles}
+                onNavigate={(target) => navigateToStream(target)}
+                onSelectArticle={(idx) => selectArticleAt(idx, true)}
+                onOpenPopularArticle={(popular: PopularArticle) => {
+                  const existingIdx = articles.findIndex((a) => a.id === popular.articleId);
+                  if (existingIdx >= 0) {
+                    selectArticleAt(existingIdx, true);
+                    return;
+                  }
+                  telemetry.trackArticleOpen(popular.articleId, popular.feedId, 'popular');
+                  telemetry.trackOutboundClick(popular.articleId, popular.feedId, 'popular');
+                  openUrlInNewTab(popular.url, false);
+                }}
+                onFollowFeed={async (feedUrl: string, feedId: string | null) => {
+                  try {
+                    const res = await api.subscribeFeed({ url: feedUrl });
+                    setSidebar(res.sidebar);
+                    telemetry.trackSubscribe(res.feedId || feedId || feedUrl, 'suggestions');
+                    pushToast(`Subscribed to ${res.title} (${res.newArticlesCount} new articles)`);
+                    return true;
+                  } catch (err) {
+                    pushToast(err instanceof Error ? err.message : 'Failed to subscribe');
+                    return false;
+                  }
+                }}
+                onToggleRead={(a) => void setArticleReadState(a, !a.isRead)}
+                onToggleStar={(a) => void toggleStar(a)}
+                onToggleReadLater={(a) => void toggleReadLater(a)}
+                onOpenAddFeed={() => setShowAddFeed(true)}
+                onLoadStarterPack={() => void handleLoadStarterPack()}
+                loadingStarter={loadingStarter}
+              />
+              </Suspense>
+            </div>
+          ) : showLoadingSpinner ? (
+            <div
+              key="view-loading"
+              className="py-20 flex items-center justify-center gap-2 text-sm"
+              style={{ color: 'var(--text-muted)' }}
+            >
               <Loader2 className="w-4 h-4 animate-spin" />
               Loading articles…
             </div>
-          ) : articles.length === 0 ? (
-            <div className="py-20 px-6 text-center max-w-md mx-auto">
+          ) : (
+            <div
+              key="view-stream"
+              className={`view-transition-enter ${renderedViewMode === 'column' ? 'h-full' : ''}`}
+            >
+              {articles.length === 0 ? (
+                activeFeedSubscription?.kind === 'newsletter' && !searchQuery ? (
+                  <div className="py-16 px-6 text-center max-w-lg mx-auto">
+                    <Mail className="w-10 h-10 mx-auto mb-3 opacity-40" style={{ color: 'var(--accent)' }} />
+                    <div className="text-base font-medium">
+                      {preferences.filterMode === 'unread'
+                        ? 'No unread newsletter issues'
+                        : 'Waiting for your first newsletter issue'}
+                    </div>
+                    <p className="text-xs mt-1.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      {activeFeedSubscription.newsletterPaused
+                        ? 'Deliveries to this address are currently paused. Resume it in Settings → Newsletters to receive new issues.'
+                        : 'Subscribe to any email newsletter using this dedicated address and every issue will arrive straight in this feed.'}
+                    </p>
+                    {activeFeedSubscription.newsletterAddress && (
+                      <div
+                        className="mt-4 flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left"
+                        style={{
+                          backgroundColor: 'var(--bg-chrome)',
+                          borderColor: 'var(--border-strong)',
+                        }}
+                      >
+                        <code
+                          className="text-xs font-mono truncate select-all"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {activeFeedSubscription.newsletterAddress}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard
+                              .writeText(activeFeedSubscription.newsletterAddress!)
+                              .then(() =>
+                                pushToast(`Copied ${activeFeedSubscription.newsletterAddress}`)
+                              )
+                              .catch(() => pushToast('Could not copy address'));
+                          }}
+                          className="touch-action-btn px-2.5 py-1 rounded text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer hover:bg-[var(--bg-hover)]"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+                    )}
+                    <div className="mt-5 flex flex-wrap justify-center gap-2">
+                      {preferences.filterMode === 'unread' && (
+                        <button
+                          type="button"
+                          onClick={() => updatePrefs({ filterMode: 'all' })}
+                          className="px-3.5 py-1.5 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                          style={{ borderColor: 'var(--border-strong)' }}
+                        >
+                          Show all issues
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openSettingsPage('/settings/newsletters')}
+                        className="px-3.5 py-1.5 rounded-md text-xs font-medium text-white cursor-pointer hover:opacity-90"
+                        style={{ backgroundColor: 'var(--accent)' }}
+                      >
+                        Manage newsletters
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                <div className="py-20 px-6 text-center max-w-md mx-auto">
               <Inbox className="w-10 h-10 mx-auto mb-3 opacity-30" />
               <div className="text-base font-medium">
                 {searchQuery
@@ -2228,23 +3687,32 @@ export const App: React.FC = () => {
                 )}
               </div>
             </div>
-          ) : effectiveViewMode === 'list' ? (
-            <ListView {...commonViewProps} />
-          ) : effectiveViewMode === 'expanded' ? (
-            <ExpandedView {...commonViewProps} />
-          ) : effectiveViewMode === 'column' ? (
-            <ColumnView {...commonViewProps} />
-          ) : effectiveViewMode === 'card' ? (
-            <CardView {...commonViewProps} />
-          ) : (
-            <MagazineView {...commonViewProps} />
+                )
+              ) : renderedViewMode === 'list' ? (
+                <ListView {...commonViewProps} />
+              ) : renderedViewMode === 'expanded' ? (
+                <ExpandedView {...commonViewProps} />
+              ) : renderedViewMode === 'column' ? (
+                <ColumnView {...commonViewProps} />
+              ) : renderedViewMode === 'card' ? (
+                <CardView {...commonViewProps} />
+              ) : (
+                <MagazineView {...commonViewProps} />
+              )}
+            </div>
           )}
         </main>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Article Reader Overlay Modal (for Card, Magazine, & Dashboard) */}
-      {overlayOpen && selectedArticle && (
-        <ArticleModal
+      <Suspense fallback={null}>
+        {overlayOpen && selectedArticle && (
+          <ArticleModal
           article={selectedArticle}
           hasPrev={selectedIndex > 0}
           hasNext={selectedIndex < articles.length - 1}
@@ -2316,12 +3784,16 @@ export const App: React.FC = () => {
           streamTitle={streamTitle}
           sidebar={sidebar}
           onSearchInCurrentStream={(q) => {
+            setShowPreferences(false);
+            setProfileHandle(null);
             if (activeStream.type === 'dashboard' || activeStream.type === 'saved_search') {
               setActiveStream({ type: 'all' });
             }
             setSearchQuery(q);
           }}
           onSearchAllArticles={(q) => {
+            setShowPreferences(false);
+            setProfileHandle(null);
             setUrlViewOverride(null);
             pendingArticleIdRef.current = null;
             setActiveStream({ type: 'all' });
@@ -2341,7 +3813,7 @@ export const App: React.FC = () => {
           onMarkAllRead={() => void handleMarkAllRead()}
           onOpenAddFeed={() => setShowAddFeed(true)}
           onOpenRules={() => setShowRules(true)}
-          onOpenPreferences={() => setShowPreferences(true)}
+          onOpenPreferences={() => openSettingsPage('/settings')}
           onClose={() => setQuickAccessScope(null)}
         />
       )}
@@ -2386,19 +3858,7 @@ export const App: React.FC = () => {
           onClose={() => setShowRules(false)}
         />
       )}
-
-      {/* Preferences */}
-      {showPreferences && (
-        <PreferencesModal
-          user={user}
-          preferences={preferences}
-          devPlanSwitchEnabled={devPlanSwitchEnabled}
-          onUpdate={updatePrefs}
-          onSwitchDevPlan={handleSwitchDevPlan}
-          onOpenPricing={openPricingPage}
-          onClose={() => setShowPreferences(false)}
-        />
-      )}
+      </Suspense>
 
       {/* Mark All Read confirmation modal (>20 unread articles) */}
       {pendingMarkAllConfirm && (
@@ -2407,6 +3867,8 @@ export const App: React.FC = () => {
           onClick={() => setPendingMarkAllConfirm(null)}
         >
           <div
+            data-ui-region="Confirm Dialog"
+            data-ui-group="overlay"
             className="w-full max-w-md rounded-xl border overflow-hidden modal-panel-enter"
             style={{
               backgroundColor: 'var(--bg-surface)',
@@ -2438,15 +3900,39 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              <div className="mt-5 flex items-center justify-end gap-2">
+              <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setPendingMarkAllConfirm(null)}
-                  className="px-3.5 py-2 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="touch-action-btn px-3.5 py-2 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
                   style={{ borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }}
                 >
                   Cancel
                 </button>
+                {pendingMarkAllConfirm.olderThan30dCount !== null &&
+                  pendingMarkAllConfirm.olderThan30dCount > 0 &&
+                  pendingMarkAllConfirm.olderThan30dCutoffMs !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = pendingMarkAllConfirm;
+                        setPendingMarkAllConfirm(null);
+                        void executeMarkAllRead(
+                          target.stream,
+                          target.title,
+                          target.olderThan30dCutoffMs ?? undefined
+                        );
+                      }}
+                      className="touch-action-btn px-3.5 py-2 rounded-md border text-xs font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+                      style={{
+                        borderColor: 'var(--accent)',
+                        color: 'var(--accent)',
+                        backgroundColor: 'var(--accent-subtle)',
+                      }}
+                    >
+                      Older than 30d ({pendingMarkAllConfirm.olderThan30dCount.toLocaleString()})
+                    </button>
+                  )}
                 <button
                   type="button"
                   autoFocus
@@ -2455,7 +3941,7 @@ export const App: React.FC = () => {
                     setPendingMarkAllConfirm(null);
                     void executeMarkAllRead(target.stream, target.title);
                   }}
-                  className="px-3.5 py-2 rounded-md text-xs font-medium text-white cursor-pointer hover:opacity-90"
+                  className="touch-action-btn px-3.5 py-2 rounded-md text-xs font-medium text-white cursor-pointer hover:opacity-90"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
                   Mark {pendingMarkAllConfirm.count.toLocaleString()}
