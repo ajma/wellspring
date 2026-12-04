@@ -1,9 +1,16 @@
--- Wellspring - Consolidated Initial D1 Schema
+-- Wellspring Core - Consolidated Initial D1 Schema (database: wellspring-core)
+-- Heavy article HTML bodies live in R2 (wellspring-content); ops/audit/config live in wellspring-ops.
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
   username TEXT NOT NULL,
+  handle TEXT,
+  bio TEXT,
+  profile_public INTEGER NOT NULL DEFAULT 1,
+  profile_show_blogroll INTEGER NOT NULL DEFAULT 0,
+  profile_show_starred INTEGER NOT NULL DEFAULT 0,
+  profile_show_stats INTEGER NOT NULL DEFAULT 0,
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
   plan TEXT NOT NULL DEFAULT 'free',
@@ -15,12 +22,15 @@ CREATE TABLE IF NOT EXISTS users (
   stripe_customer_id TEXT,
   stripe_subscription_id TEXT,
   preferences_json TEXT NOT NULL DEFAULT '{}',
+  last_login_at INTEGER,
   last_active_at INTEGER,
   created_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_handle ON users(handle) WHERE handle IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_users_plan ON users(plan);
+CREATE INDEX IF NOT EXISTS idx_users_last_login ON users(last_login_at);
 CREATE INDEX IF NOT EXISTS idx_users_last_active ON users(last_active_at);
 
 CREATE TABLE IF NOT EXISTS user_daily_usage (
@@ -42,10 +52,23 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user ON password_reset_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expires ON password_reset_tokens(expires_at);
+
 CREATE TABLE IF NOT EXISTS folders (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   name TEXT NOT NULL,
+  icon TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   collapsed INTEGER NOT NULL DEFAULT 0,
   view_mode TEXT,
@@ -58,6 +81,7 @@ CREATE INDEX IF NOT EXISTS idx_folders_user_id ON folders(user_id);
 
 CREATE TABLE IF NOT EXISTS feeds (
   id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'rss',
   url TEXT NOT NULL UNIQUE,
   site_url TEXT,
   title TEXT NOT NULL,
@@ -74,8 +98,30 @@ CREATE TABLE IF NOT EXISTS feeds (
   created_at INTEGER NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_feeds_kind ON feeds(kind);
 CREATE INDEX IF NOT EXISTS idx_feeds_last_fetched ON feeds(last_fetched_at);
 CREATE INDEX IF NOT EXISTS idx_feeds_next_fetch ON feeds(next_fetch_at);
+
+CREATE TABLE IF NOT EXISTS newsletter_inboxes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  feed_id TEXT NOT NULL UNIQUE,
+  local_part TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  paused INTEGER NOT NULL DEFAULT 0,
+  emails_received INTEGER NOT NULL DEFAULT 0,
+  daily_count_date TEXT,
+  daily_count INTEGER NOT NULL DEFAULT 0,
+  last_email_at INTEGER,
+  last_sender_email TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_newsletter_inboxes_user ON newsletter_inboxes(user_id);
+CREATE INDEX IF NOT EXISTS idx_newsletter_inboxes_local_part ON newsletter_inboxes(local_part);
 
 CREATE TABLE IF NOT EXISTS subscriptions (
   id TEXT PRIMARY KEY,
@@ -105,9 +151,10 @@ CREATE TABLE IF NOT EXISTS articles (
   title TEXT NOT NULL,
   author TEXT,
   summary TEXT,
-  content_html TEXT,
-  full_content_html TEXT,
   thumbnail_url TEXT,
+  has_content INTEGER NOT NULL DEFAULT 0,
+  has_full_content INTEGER NOT NULL DEFAULT 0,
+  content_bytes INTEGER NOT NULL DEFAULT 0,
   published_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   FOREIGN KEY (feed_id) REFERENCES feeds(id) ON DELETE CASCADE,
@@ -153,6 +200,9 @@ CREATE TABLE IF NOT EXISTS user_articles (
   read_at INTEGER,
   starred_at INTEGER,
   read_later_at INTEGER,
+  read_updated_at INTEGER,
+  starred_updated_at INTEGER,
+  read_later_updated_at INTEGER,
   PRIMARY KEY (user_id, article_id),
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   FOREIGN KEY (article_id) REFERENCES articles(id) ON DELETE CASCADE
@@ -217,32 +267,3 @@ CREATE TABLE IF NOT EXISTS saved_searches (
 );
 
 CREATE INDEX IF NOT EXISTS idx_saved_searches_user_id ON saved_searches(user_id);
-
-CREATE TABLE IF NOT EXISTS admin_audit_logs (
-  id TEXT PRIMARY KEY,
-  actor_user_id TEXT NOT NULL,
-  actor_email TEXT NOT NULL,
-  action TEXT NOT NULL,
-  target_type TEXT NOT NULL,
-  target_id TEXT,
-  target_label TEXT,
-  summary TEXT NOT NULL,
-  details_json TEXT NOT NULL DEFAULT '{}',
-  created_at INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_logs(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_audit_action ON admin_audit_logs(action, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_audit_actor ON admin_audit_logs(actor_user_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS admin_audit_notes (
-  id TEXT PRIMARY KEY,
-  audit_log_id TEXT NOT NULL,
-  author_user_id TEXT NOT NULL,
-  author_email TEXT NOT NULL,
-  note TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  FOREIGN KEY (audit_log_id) REFERENCES admin_audit_logs(id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_audit_notes_log_created ON admin_audit_notes(audit_log_id, created_at ASC);

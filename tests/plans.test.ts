@@ -8,7 +8,11 @@ import {
   normalizePlanTier,
   resolveEffectivePlan,
 } from '../src/shared/plans';
-import { checkFeverApiPermission, checkRegexRulePermission } from '../src/worker/plan-guard';
+import {
+  checkFeverApiPermission,
+  checkNewsletterPermission,
+  checkRegexRulePermission,
+} from '../src/worker/plan-guard';
 import { DEFAULT_PREFERENCES, type User } from '../src/shared/types';
 
 function makeUser(plan: User['plan']): User {
@@ -16,6 +20,12 @@ function makeUser(plan: User['plan']): User {
     id: 'u1',
     email: 'test@example.com',
     username: 'Test',
+    handle: null,
+    bio: null,
+    profilePublic: true,
+    profileShowBlogroll: false,
+    profileShowStarred: false,
+    profileShowStats: false,
     isAdmin: false,
     plan,
     planStatus: 'active',
@@ -100,5 +110,20 @@ describe('plan tiers & entitlements', () => {
     });
     expect(checkFeverApiPermission(makeUser('plus'))).toBeNull();
     expect(checkFeverApiPermission(makeUser('pro'))).toBeNull();
+  });
+
+  it('gates Newsletter-to-RSS inbox exclusively to Pro plan', () => {
+    expect(PLAN_LIMITS.free.allowNewsletters).toBe(false);
+    expect(PLAN_LIMITS.plus.allowNewsletters).toBe(false);
+    expect(PLAN_LIMITS.pro.allowNewsletters).toBe(true);
+    expect(checkNewsletterPermission(makeUser('free'))).toMatchObject({
+      limitType: 'newsletters',
+      requiredPlan: 'pro',
+    });
+    expect(checkNewsletterPermission(makeUser('plus'))).toMatchObject({
+      limitType: 'newsletters',
+      requiredPlan: 'pro',
+    });
+    expect(checkNewsletterPermission(makeUser('pro'))).toBeNull();
   });
 });

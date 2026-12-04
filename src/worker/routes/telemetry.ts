@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppContext } from '../env';
 import { generateId, requireAuth } from '../auth';
+import { CACHE_KEYS, CACHE_TTLS, kvGetJson, kvPutJson } from '../cache';
 import {
   computeArticlePopularityScore,
   computeFeedSuggestionScore,
@@ -12,6 +13,7 @@ import {
   type SanitizedTelemetryEvent,
 } from '../telemetry';
 import type { FeedSuggestion, PopularArticle, TelemetryEventInput } from '../../shared/telemetry';
+import { proxyFeedIconUrl } from './favicon';
 
 export const telemetryRoutes = new Hono<AppContext>();
 export const discoverRoutes = new Hono<AppContext>();
@@ -140,10 +142,28 @@ export async function recordTelemetryEvents(
     }
   }
 
+  // Exclude private newsletter feeds from community analytics / popularity rollups
+  const candidateFeedIds = Array.from(
+    new Set(sanitized.map((e) => e.feedId).filter((id): id is string => Boolean(id)))
+  );
+  let filteredEvents = sanitized;
+  if (candidateFeedIds.length > 0) {
+    const placeholders = candidateFeedIds.map(() => '?').join(',');
+    const { results: privateRows } = await mainDb
+      .prepare(`SELECT id FROM feeds WHERE id IN (${placeholders}) AND kind = 'newsletter'`)
+      .bind(...candidateFeedIds)
+      .all<{ id: string }>();
+    const privateFeedIds = new Set((privateRows ?? []).map((r) => r.id));
+    if (privateFeedIds.size > 0) {
+      filteredEvents = sanitized.filter((e) => !e.feedId || !privateFeedIds.has(e.feedId));
+    }
+  }
+  if (filteredEvents.length === 0) return 0;
+
   const day = getUtcDayString(now);
   const stmts: D1PreparedStatement[] = [];
 
-  for (const ev of sanitized) {
+  for (const ev of filteredEvents) {
     const isOpen = ev.eventType === 'article_open' ? 1 : 0;
     const isOutbound = ev.eventType === 'outbound_click' ? 1 : 0;
     const isStar = ev.eventType === 'article_star' ? 1 : 0;
@@ -277,7 +297,7 @@ export async function recordTelemetryEvents(
     await analyticsDb.batch(stmts.slice(i, i + 80));
   }
 
-  return sanitized.length;
+  return filteredEvents.length;
 }
 
 // POST /api/telemetry/events — accepts JSON body or text/plain (navigator.sendBeacon)
@@ -322,6 +342,19 @@ discoverRoutes.get('/popular', async (c) => {
     .bind(user.id)
     .all<{ feed_id: string }>();
   const subscribedFeedIds = new Set((subRows ?? []).map((r) => r.feed_id));
+
+  // Fast path: check CACHE_KV for the global top-40 scored list for this window
+  const popularCacheKey = CACHE_KEYS.popularArticles(getWindowDays(window), 40);
+  const cachedPopular = await kvGetJson<PopularArticle[]>(c.env.CACHE_KV, popularCacheKey);
+  if (cachedPopular) {
+    return c.json({
+      window,
+      articles: cachedPopular.slice(0, limit).map((a) => ({
+        ...a,
+        isSubscribed: subscribedFeedIds.has(a.feedId),
+      })),
+    });
+  }
 
   // 2. Aggregate engagement from ANALYTICS_DB
   interface AggRow {
@@ -412,7 +445,7 @@ discoverRoutes.get('/popular', async (c) => {
        a.published_at
      FROM articles a
      JOIN feeds f ON f.id = a.feed_id
-     WHERE a.id IN (${placeholders})`
+     WHERE a.id IN (${placeholders}) AND COALESCE(f.kind, 'rss') = 'rss'`
   )
     .bind(...articleIds)
     .all<ArticleMetaRow>();
@@ -443,7 +476,7 @@ discoverRoutes.get('/popular', async (c) => {
       feedId: meta.feed_id,
       feedTitle: meta.feed_title,
       feedUrl: meta.feed_url,
-      feedIconUrl: meta.feed_icon_url,
+      feedIconUrl: proxyFeedIconUrl(meta.feed_id, meta.feed_icon_url),
       siteUrl: meta.site_url,
       title: meta.title,
       url: meta.url,
@@ -466,7 +499,14 @@ discoverRoutes.get('/popular', async (c) => {
   }
 
   scored.sort((a, b) => b.metrics.score - a.metrics.score || b.publishedAt - a.publishedAt);
-  return c.json({ window, articles: scored.slice(0, limit) });
+  const top40 = scored.slice(0, 40);
+  await kvPutJson(
+    c.env.CACHE_KV,
+    popularCacheKey,
+    top40.map((a) => ({ ...a, isSubscribed: false })),
+    CACHE_TTLS.popularArticlesSeconds
+  );
+  return c.json({ window, articles: top40.slice(0, limit) });
 });
 
 // GET /api/discover/suggestions?limit=10
@@ -522,6 +562,7 @@ discoverRoutes.get('/suggestions', async (c) => {
      FROM feeds f
      LEFT JOIN subscriptions s ON s.feed_id = f.id
      WHERE (f.last_error IS NULL OR f.last_error = '')
+       AND COALESCE(f.kind, 'rss') = 'rss'
        AND f.id NOT IN (SELECT feed_id FROM subscriptions WHERE user_id = ?)
      GROUP BY f.id
      ORDER BY overlap_readers DESC, subscriber_count DESC, f.created_at DESC
@@ -619,7 +660,7 @@ discoverRoutes.get('/suggestions', async (c) => {
       feedUrl: row.feed_url,
       siteUrl: row.site_url,
       description: row.description,
-      iconUrl: row.icon_url,
+      iconUrl: proxyFeedIconUrl(row.id, row.icon_url),
       subscriberCount: row.subscriber_count,
       overlapReaders: row.overlap_readers,
       recentReaders: eng.readers,

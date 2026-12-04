@@ -1,4 +1,5 @@
 import { generateId } from './auth';
+import { putArticleBody } from './content-store';
 import { discoverFeedUrlsFromHtml, parseFeedContent, type ParsedFeed } from './rss';
 import { applyRulesForFeedSubscribers } from './rules';
 import { PLAN_LIMITS, getUtcDateKey } from '../shared/types';
@@ -119,6 +120,8 @@ export interface RefreshFeedOptions {
   minCooldownMs?: number;
   /** Optional clock override for deterministic tests. */
   now?: number;
+  /** R2 bucket for storing gzipped article HTML bodies. */
+  contentBucket?: R2Bucket;
 }
 
 export const MAX_FEED_BODY_BYTES = 5 * 1024 * 1024; // 5 MiB max feed/HTML download size
@@ -347,7 +350,8 @@ export async function upsertFeedAndArticles(
   parsed: ParsedFeed,
   etag: string | null,
   lastModified: string | null,
-  now = Date.now()
+  now = Date.now(),
+  contentBucket?: R2Bucket
 ): Promise<number> {
   let newestArticleAt: number | null = null;
   for (const item of parsed.articles) {
@@ -406,10 +410,32 @@ export async function upsertFeedAndArticles(
     url: string;
   }> = [];
 
-  const stmts: D1PreparedStatement[] = [];
+  const candidates: Array<{
+    articleId: string;
+    item: (typeof parsed.articles)[number];
+  }> = [];
   for (const item of parsed.articles) {
     if (existingGuids.has(item.guid)) continue;
-    const articleId = generateId();
+    candidates.push({ articleId: generateId(), item });
+  }
+
+  // Write gzipped HTML bodies to R2 in bounded parallel batches before inserting metadata into D1
+  const bodyMetas = await runWithConcurrency(candidates, 8, async ({ articleId, item }) => {
+    const meta = await putArticleBody(contentBucket, articleId, {
+      contentHtml: item.contentHtml,
+      fullContentHtml: null,
+    });
+    return { articleId, meta };
+  });
+  const metaByArticleId = new Map(bodyMetas.map((m) => [m.articleId, m.meta]));
+
+  const stmts: D1PreparedStatement[] = [];
+  for (const { articleId, item } of candidates) {
+    const meta = metaByArticleId.get(articleId) ?? {
+      bytes: 0,
+      hasContent: false,
+      hasFullContent: false,
+    };
     newArticles.push({
       id: articleId,
       feedId,
@@ -423,8 +449,8 @@ export async function upsertFeedAndArticles(
       db
         .prepare(
           `INSERT OR IGNORE INTO articles
-           (id, feed_id, guid, url, title, author, summary, content_html, thumbnail_url, published_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           (id, feed_id, guid, url, title, author, summary, thumbnail_url, has_content, has_full_content, content_bytes, published_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           articleId,
@@ -434,8 +460,10 @@ export async function upsertFeedAndArticles(
           item.title,
           item.author,
           item.summary,
-          item.contentHtml,
           item.thumbnailUrl,
+          meta.hasContent ? 1 : 0,
+          meta.hasFullContent ? 1 : 0,
+          meta.bytes,
           item.publishedAt,
           now
         )
@@ -468,7 +496,7 @@ export async function refreshFeedById(
   const feed = await db
     .prepare(
       `SELECT
-         f.id, f.url, f.title, f.etag, f.last_modified, f.last_fetched_at,
+         f.id, f.kind, f.url, f.title, f.etag, f.last_modified, f.last_fetched_at,
          f.consecutive_unchanged, f.consecutive_errors, f.last_article_at,
          MAX(CASE u.plan WHEN 'pro' THEN 3 WHEN 'plus' THEN 2 ELSE 1 END) AS max_tier_rank,
          MAX(COALESCE(u.last_active_at, u.created_at)) AS max_subscriber_active_at
@@ -481,6 +509,7 @@ export async function refreshFeedById(
     .bind(feedId)
     .first<{
       id: string;
+      kind?: string | null;
       url: string;
       title: string;
       etag: string | null;
@@ -495,6 +524,18 @@ export async function refreshFeedById(
 
   if (!feed) {
     throw new Error('Feed not found');
+  }
+
+  // Newsletter feeds receive push deliveries via inbound email and are never HTTP-polled
+  if (feed.kind === 'newsletter' || feed.url.startsWith('newsletter://')) {
+    return {
+      feedId: feed.id,
+      title: feed.title,
+      url: feed.url,
+      newArticlesCount: 0,
+      skippedFresh: true,
+      lastFetchedAt: feed.last_fetched_at ?? now,
+    };
   }
 
   const baseIntervalMs = baseIntervalForTierRank(feed.max_tier_rank);
@@ -598,7 +639,8 @@ export async function refreshFeedById(
       parsed,
       res.headers.get('etag'),
       res.headers.get('last-modified'),
-      fetchedAt
+      fetchedAt,
+      opts.contentBucket
     );
 
     let effectiveLastArticleAt = prevLastArticleAt;
@@ -692,6 +734,7 @@ export async function wakeUserFeeds(
          ELSE last_fetched_at + ?
        END
        WHERE id IN (SELECT feed_id FROM subscriptions WHERE user_id = ?)
+         AND COALESCE(kind, 'rss') = 'rss'
          AND consecutive_errors = 0
          AND (next_fetch_at IS NULL OR next_fetch_at > ?)`
     )
@@ -699,7 +742,11 @@ export async function wakeUserFeeds(
     .run();
 }
 
-export async function refreshStaleFeedsForCron(db: D1Database, batchSize = 25): Promise<void> {
+export async function refreshStaleFeedsForCron(
+  db: D1Database,
+  batchSize = 25,
+  contentBucket?: R2Bucket
+): Promise<void> {
   const now = Date.now();
   const activeUserCutoff = now - DORMANT_USER_THRESHOLD_MS;
   const proStaleBefore = now - PLAN_LIMITS.pro.cronPollIntervalMs;
@@ -721,6 +768,7 @@ export async function refreshStaleFeedsForCron(db: D1Database, batchSize = 25): 
          FROM feeds f
          JOIN subscriptions s ON s.feed_id = f.id
          JOIN users u ON u.id = s.user_id
+         WHERE COALESCE(f.kind, 'rss') = 'rss'
          GROUP BY f.id
        ) f
        WHERE f.last_fetched_at IS NULL
@@ -740,7 +788,9 @@ export async function refreshStaleFeedsForCron(db: D1Database, batchSize = 25): 
     .all<{ id: string }>();
 
   if (feeds && feeds.length > 0) {
-    await runWithConcurrency(feeds, 6, (f) => refreshFeedById(db, f.id, false));
+    await runWithConcurrency(feeds, 6, (f) =>
+      refreshFeedById(db, f.id, { force: false, contentBucket })
+    );
   }
 }
 
@@ -750,6 +800,8 @@ export async function runCronMaintenance(db: D1Database): Promise<void> {
   await db.batch([
     // Prune expired auth sessions
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
+    // Prune expired or already-used password reset tokens
+    db.prepare('DELETE FROM password_reset_tokens WHERE expires_at < ? OR used_at IS NOT NULL').bind(now),
     // Prune stale daily extraction usage counters older than 7 days
     db.prepare('DELETE FROM user_daily_usage WHERE usage_date < ?').bind(usageRetentionDate),
   ]);

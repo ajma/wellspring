@@ -13,6 +13,9 @@ export {
   resolveEffectivePlan,
 } from './plans';
 
+import { DEFAULT_SHELL_THEME, type ShellTheme } from './shell-themes';
+export { DEFAULT_SHELL_THEME, type ShellTheme };
+
 export type ViewMode = 'list' | 'expanded' | 'column' | 'card' | 'magazine';
 export type ListDensity = 'comfort' | 'compact' | 'ultra';
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -35,6 +38,7 @@ export interface UserPreferences {
   sidebarSortMode: SidebarSortMode;
   sidebarCollapsed: boolean;
   columnListWidth: number;
+  shellTheme: ShellTheme;
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
@@ -51,12 +55,19 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   sidebarSortMode: 'alpha',
   sidebarCollapsed: false,
   columnListWidth: 400,
+  shellTheme: { ...DEFAULT_SHELL_THEME },
 };
 
 export interface User {
   id: string;
   email: string;
   username: string;
+  handle: string | null;
+  bio: string | null;
+  profilePublic: boolean;
+  profileShowBlogroll: boolean;
+  profileShowStarred: boolean;
+  profileShowStats: boolean;
   isAdmin: boolean;
   plan: PlanTier;
   planStatus: PlanStatus;
@@ -65,13 +76,82 @@ export interface User {
   createdAt: number;
 }
 
+export interface PublicProfileFeed {
+  feedId: string;
+  title: string;
+  url: string;
+  siteUrl: string | null;
+  description: string | null;
+  iconUrl: string | null;
+  folderName: string | null;
+}
+
+export interface PublicProfileStarredArticle {
+  id: string;
+  title: string;
+  url: string;
+  summary: string;
+  feedTitle: string;
+  feedIconUrl: string | null;
+  publishedAt: number;
+}
+
+export interface PublicUserProfile {
+  handle: string;
+  username: string;
+  bio: string | null;
+  isOwner: boolean;
+  isPrivatePreview: boolean;
+  stats: {
+    memberSince: number;
+    feedCount: number;
+  } | null;
+  blogroll: PublicProfileFeed[] | null;
+  starred: PublicProfileStarredArticle[] | null;
+}
+
 export interface Folder {
   id: string;
   name: string;
+  icon: string | null;
   sortOrder: number;
   collapsed: boolean;
   viewMode: ViewMode | null;
   unreadCount: number;
+}
+
+/**
+ * Sanitizes an optional folder emoji/icon string (trims, strips ASCII control chars,
+ * caps length to safely allow compound/ZWJ/flag emojis, returns null when blank).
+ */
+export function sanitizeFolderIcon(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!cleaned) return null;
+  return Array.from(cleaned).slice(0, 8).join('');
+}
+
+export type FeedKind = 'rss' | 'newsletter';
+
+export const MAX_NEWSLETTER_EMAILS_PER_FEED_DAY = 15;
+export const MAX_NEWSLETTER_EMAILS_PER_USER_DAY = 200;
+
+export interface NewsletterInbox {
+  id: string;
+  feedId: string;
+  subscriptionId: string;
+  label: string;
+  address: string;
+  localPart: string;
+  folderId: string | null;
+  paused: boolean;
+  emailsReceived: number;
+  emailsToday: number;
+  dailyLimit: number;
+  lastEmailAt: number | null;
+  lastSenderEmail: string | null;
+  unreadCount: number;
+  createdAt: number;
 }
 
 export interface Subscription {
@@ -80,6 +160,9 @@ export interface Subscription {
   folderId: string | null;
   title: string;
   customTitle: string | null;
+  kind?: FeedKind;
+  newsletterAddress?: string | null;
+  newsletterPaused?: boolean;
   url: string;
   siteUrl: string | null;
   description: string | null;
@@ -122,6 +205,9 @@ export interface Article {
   summary: string;
   contentHtml: string;
   fullContentHtml: string | null;
+  hasContent?: boolean;
+  hasFullContent?: boolean;
+  bodyLoaded?: boolean;
   thumbnailUrl: string | null;
   publishedAt: number;
   isRead: boolean;

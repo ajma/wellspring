@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { AppContext } from '../env';
 import { generateId, requireAuth } from '../auth';
 import { applyRulesForUserArticles, mapDbRule, type RuleEvalArticle } from '../rules';
+import { getArticleBodiesBatch } from '../content-store';
 import { getArchiveCutoffMs, type RuleActions, type RuleCondition, type ViewMode } from '../../shared/types';
 import {
   checkRegexRulePermission,
@@ -11,6 +12,7 @@ import {
   planLimitResponse,
 } from '../plan-guard';
 import { getSidebarSnapshot } from './feeds';
+import { getNewsletterEmailDomain } from '../newsletters';
 import { EFFECTIVE_IS_READ_SQL } from './articles';
 
 export const rulesAndTagsRoutes = new Hono<AppContext>();
@@ -51,7 +53,7 @@ rulesAndTagsRoutes.post('/tags', async (c) => {
     .first<{ id: string; name: string; color: string }>();
 
   if (existing) {
-    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
     return c.json({ tag: { ...existing, viewMode: null, articleCount: 0 }, sidebar });
   }
 
@@ -65,7 +67,7 @@ rulesAndTagsRoutes.post('/tags', async (c) => {
     .bind(id, user.id, name, color, Date.now())
     .run();
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ tag: { id, name, color, viewMode: null, articleCount: 0 }, sidebar }, 201);
 });
 
@@ -96,7 +98,7 @@ rulesAndTagsRoutes.patch('/tags/:id', async (c) => {
       .bind(...binds)
       .run();
   }
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
@@ -104,7 +106,7 @@ rulesAndTagsRoutes.delete('/tags/:id', async (c) => {
   const user = c.get('user');
   const tagId = c.req.param('id');
   await c.env.DB.prepare('DELETE FROM tags WHERE id = ? AND user_id = ?').bind(tagId, user.id).run();
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
@@ -293,40 +295,63 @@ rulesAndTagsRoutes.post('/rules/run', async (c) => {
   const archiveClause = archiveCutoff !== null ? 'AND a.published_at >= ?' : '';
   const queryBinds: unknown[] = archiveCutoff !== null ? [user.id, user.id, archiveCutoff] : [user.id, user.id];
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT a.id, a.feed_id, s.folder_id, a.title, a.content_html, a.summary, a.author, a.url
-     FROM articles a
-     JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
-     LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
-     WHERE ${EFFECTIVE_IS_READ_SQL} = 0 AND COALESCE(ua.is_muted, 0) = 0 ${archiveClause}
-     ORDER BY a.published_at DESC
-     LIMIT 400`
-  )
-    .bind(...queryBinds)
-    .all<{
-      id: string;
-      feed_id: string;
-      folder_id: string | null;
-      title: string;
-      content_html: string | null;
-      summary: string | null;
-      author: string | null;
-      url: string;
-    }>();
+  const [{ results }, { results: enabledRules }] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT a.id, a.feed_id, s.folder_id, a.title, a.has_content, a.summary, a.author, a.url
+       FROM articles a
+       JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+       LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+       WHERE ${EFFECTIVE_IS_READ_SQL} = 0 AND COALESCE(ua.is_muted, 0) = 0 ${archiveClause}
+       ORDER BY a.published_at DESC
+       LIMIT 400`
+    )
+      .bind(...queryBinds)
+      .all<{
+        id: string;
+        feed_id: string;
+        folder_id: string | null;
+        title: string;
+        has_content: number;
+        summary: string | null;
+        author: string | null;
+        url: string;
+      }>(),
+    c.env.DB.prepare('SELECT conditions_json FROM rules WHERE user_id = ? AND enabled = 1')
+      .bind(user.id)
+      .all<{ conditions_json: string }>(),
+  ]);
 
-  const evalArticles: RuleEvalArticle[] = (results ?? []).map((r) => ({
+  // Only read bodies from R2 when at least one enabled rule inspects article content
+  const needsContentBodies = (enabledRules ?? []).some((r) => {
+    try {
+      const conds = JSON.parse(r.conditions_json || '[]') as Array<{ field?: string }>;
+      return conds.some((cond) => cond.field === 'content' || cond.field === 'any');
+    } catch {
+      return false;
+    }
+  });
+
+  const rows = results ?? [];
+  const bodiesById = needsContentBodies
+    ? await getArticleBodiesBatch(
+        c.env.CONTENT_BUCKET,
+        rows.filter((r) => Boolean(r.has_content)).map((r) => r.id)
+      )
+    : new Map<string, { contentHtml: string; fullContentHtml: string | null }>();
+
+  const evalArticles: RuleEvalArticle[] = rows.map((r) => ({
     id: r.id,
     feedId: r.feed_id,
     folderId: r.folder_id,
     title: r.title,
-    contentHtml: r.content_html || '',
+    contentHtml: bodiesById.get(r.id)?.contentHtml || '',
     summary: r.summary || '',
     author: r.author,
     url: r.url,
   }));
 
   const matched = await applyRulesForUserArticles(c.env.DB, user.id, evalArticles);
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ evaluated: evalArticles.length, matched, sidebar });
 });
 
@@ -366,7 +391,7 @@ rulesAndTagsRoutes.post('/saved-searches', async (c) => {
       .run();
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   const savedSearch = sidebar.savedSearches.find((s) => s.id === id) ?? null;
   return c.json({ savedSearch, sidebar }, existing ? 200 : 201);
 });
@@ -400,7 +425,7 @@ rulesAndTagsRoutes.patch('/saved-searches/:id', async (c) => {
       .run();
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
@@ -410,6 +435,6 @@ rulesAndTagsRoutes.delete('/saved-searches/:id', async (c) => {
   await c.env.DB.prepare('DELETE FROM saved_searches WHERE id = ? AND user_id = ?')
     .bind(id, user.id)
     .run();
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });

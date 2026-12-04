@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { AppContext } from '../env';
 import { generateId, requireAuth } from '../auth';
+import { enforceRateLimit } from '../security';
 import {
   assertSafeFeedUrl,
   refreshFeedById,
@@ -9,10 +10,13 @@ import {
   upsertFeedAndArticles,
 } from '../feeds-service';
 import { generateOpml, parseOpml } from '../opml';
+import { buildNewsletterAddress, getNewsletterEmailDomain } from '../newsletters';
+import { proxyFeedIconUrl } from './favicon';
 import {
   STARTER_FEEDS,
   getArchiveCutoffMs,
   getPlanLimits,
+  sanitizeFolderIcon,
   type Folder,
   type PlanTier,
   type SavedSearch,
@@ -38,7 +42,8 @@ feedRoutes.use('*', requireAuth);
 export async function getSidebarSnapshot(
   db: D1Database,
   userId: string,
-  plan: PlanTier = 'free'
+  plan: PlanTier = 'free',
+  newsletterDomain = 'wellspring.app'
 ): Promise<SidebarSnapshot> {
   const now = Date.now();
   const todayStart = now - 24 * 60 * 60 * 1000;
@@ -98,7 +103,7 @@ export async function getSidebarSnapshot(
   const [foldersRes, subsRes, unreadByFeedRes, tagsRes, savedSearchesRes, savedCountsRes, todayCountRes] = await Promise.all([
     db
       .prepare(
-        `SELECT id, name, sort_order, collapsed, view_mode
+        `SELECT id, name, icon, sort_order, collapsed, view_mode
          FROM folders
          WHERE user_id = ?
          ORDER BY sort_order ASC, name ASC`
@@ -107,6 +112,7 @@ export async function getSidebarSnapshot(
       .all<{
         id: string;
         name: string;
+        icon: string | null;
         sort_order: number;
         collapsed: number;
         view_mode: string | null;
@@ -115,10 +121,12 @@ export async function getSidebarSnapshot(
       .prepare(
         `SELECT
            s.id, s.feed_id, s.folder_id, s.custom_title, s.view_mode, s.sort_order, s.always_extract,
-           f.title AS feed_title, f.url, f.site_url, f.description, f.icon_url,
-           f.last_fetched_at, f.last_error
+           f.title AS feed_title, f.kind AS feed_kind, f.url, f.site_url, f.description, f.icon_url,
+           f.last_fetched_at, f.last_error,
+           ni.local_part AS newsletter_local_part, ni.paused AS newsletter_paused
          FROM subscriptions s
          JOIN feeds f ON f.id = s.feed_id
+         LEFT JOIN newsletter_inboxes ni ON ni.feed_id = f.id AND ni.user_id = s.user_id
          WHERE s.user_id = ?
          ORDER BY s.sort_order ASC, COALESCE(s.custom_title, f.title) ASC`
       )
@@ -132,12 +140,15 @@ export async function getSidebarSnapshot(
         sort_order: number;
         always_extract: number;
         feed_title: string;
+        feed_kind?: string | null;
         url: string;
         site_url: string | null;
         description: string | null;
         icon_url: string | null;
         last_fetched_at: number | null;
         last_error: string | null;
+        newsletter_local_part?: string | null;
+        newsletter_paused?: number | null;
       }>(),
     db
       .prepare(
@@ -197,16 +208,23 @@ export async function getSidebarSnapshot(
   const subscriptions: Subscription[] = (subsRes.results ?? []).map((r) => {
     const unreadCount = unreadByFeed.get(r.feed_id) ?? 0;
     allUnread += unreadCount;
+    const kind = r.feed_kind === 'newsletter' || r.url.startsWith('newsletter://') ? 'newsletter' : 'rss';
+    const newsletterAddress = r.newsletter_local_part
+      ? buildNewsletterAddress(r.newsletter_local_part, newsletterDomain)
+      : null;
     return {
       id: r.id,
       feedId: r.feed_id,
       folderId: r.folder_id,
       title: r.custom_title || r.feed_title,
       customTitle: r.custom_title,
+      kind,
+      newsletterAddress,
+      newsletterPaused: Boolean(r.newsletter_paused),
       url: r.url,
       siteUrl: r.site_url,
       description: r.description,
-      iconUrl: r.icon_url,
+      iconUrl: proxyFeedIconUrl(r.feed_id, r.icon_url),
       viewMode: (r.view_mode as ViewMode | null) || null,
       sortOrder: Number(r.sort_order || 0),
       alwaysExtract: Boolean(r.always_extract),
@@ -226,6 +244,7 @@ export async function getSidebarSnapshot(
   const folders: Folder[] = (foldersRes.results ?? []).map((f) => ({
     id: f.id,
     name: f.name,
+    icon: f.icon || null,
     sortOrder: f.sort_order,
     collapsed: Boolean(f.collapsed),
     viewMode: (f.view_mode as ViewMode | null) || null,
@@ -294,11 +313,11 @@ export async function getSidebarSnapshot(
 
 feedRoutes.get('/sidebar', async (c) => {
   const user = c.get('user');
-  const snapshot = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const snapshot = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json(snapshot);
 });
 
-class PlanLimitError extends Error {
+export class PlanLimitError extends Error {
   violation: PlanLimitViolation;
   constructor(violation: PlanLimitViolation) {
     super(violation.message);
@@ -306,8 +325,14 @@ class PlanLimitError extends Error {
   }
 }
 
-async function ensureFolder(db: D1Database, user: User, folderName: string): Promise<string> {
+export async function ensureFolder(
+  db: D1Database,
+  user: User,
+  folderName: string,
+  icon?: string | null
+): Promise<string> {
   const trimmed = folderName.trim();
+  const safeIcon = sanitizeFolderIcon(icon);
   const existing = await db
     .prepare('SELECT id FROM folders WHERE user_id = ? AND name = ?')
     .bind(user.id, trimmed)
@@ -321,8 +346,10 @@ async function ensureFolder(db: D1Database, user: User, folderName: string): Pro
 
   const id = generateId();
   await db
-    .prepare('INSERT INTO folders (id, user_id, name, sort_order, collapsed, created_at) VALUES (?, ?, ?, 0, 0, ?)')
-    .bind(id, user.id, trimmed, Date.now())
+    .prepare(
+      'INSERT INTO folders (id, user_id, name, icon, sort_order, collapsed, created_at) VALUES (?, ?, ?, ?, 0, 0, ?)'
+    )
+    .bind(id, user.id, trimmed, safeIcon, Date.now())
     .run();
   return id;
 }
@@ -332,7 +359,8 @@ async function subscribeUserToFeedUrl(
   user: User,
   inputUrl: string,
   folderId: string | null,
-  customTitle?: string | null
+  customTitle?: string | null,
+  contentBucket?: R2Bucket
 ): Promise<{ subscriptionId: string; feedId: string; title: string; newArticlesCount: number }> {
   const safeInputUrl = assertSafeFeedUrl(inputUrl, true);
   const now = Date.now();
@@ -450,7 +478,15 @@ async function subscribeUserToFeedUrl(
       .run();
   }
 
-  const newArticlesCount = await upsertFeedAndArticles(db, feedId, parsed, etag, lastModified);
+  const newArticlesCount = await upsertFeedAndArticles(
+    db,
+    feedId,
+    parsed,
+    etag,
+    lastModified,
+    now,
+    contentBucket
+  );
   return {
     subscriptionId,
     feedId,
@@ -461,6 +497,18 @@ async function subscribeUserToFeedUrl(
 
 feedRoutes.post('/feeds/subscribe', async (c) => {
   const user = c.get('user');
+  const rl = await enforceRateLimit({
+    scope: 'feeds:subscribe',
+    key: user.id,
+    maxRequests: 30,
+    windowSec: 15 * 60,
+    binding: c.env.RATE_LIMIT_API,
+    kv: c.env.CACHE_KV,
+  });
+  if (!rl.allowed) {
+    c.header('Retry-After', String(rl.retryAfterSec));
+    return c.json({ error: 'Too many feed subscriptions in a short time. Please try again shortly.' }, 429);
+  }
   const body = await c.req
     .json<{ url?: string; folderId?: string | null; newFolderName?: string | null; customTitle?: string | null }>()
     .catch(() => ({} as { url?: string; folderId?: string | null; newFolderName?: string | null; customTitle?: string | null }));
@@ -474,8 +522,15 @@ feedRoutes.post('/feeds/subscribe', async (c) => {
     if (!folderId && body.newFolderName && body.newFolderName.trim()) {
       folderId = await ensureFolder(c.env.DB, user, body.newFolderName.trim());
     }
-    const result = await subscribeUserToFeedUrl(c.env.DB, user, body.url, folderId, body.customTitle);
-    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+    const result = await subscribeUserToFeedUrl(
+      c.env.DB,
+      user,
+      body.url,
+      folderId,
+      body.customTitle,
+      c.env.CONTENT_BUCKET
+    );
+    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
     return c.json({ ...result, sidebar }, 201);
   } catch (err) {
     if (err instanceof PlanLimitError) {
@@ -507,7 +562,7 @@ feedRoutes.post('/feeds/starter-pack', async (c) => {
           throw folderErr;
         }
       }
-      await subscribeUserToFeedUrl(c.env.DB, user, item.url, folderId, item.title);
+      await subscribeUserToFeedUrl(c.env.DB, user, item.url, folderId, item.title, c.env.CONTENT_BUCKET);
       results.push({ title: item.title, ok: true });
     } catch (err) {
       if (err instanceof PlanLimitError) {
@@ -526,7 +581,7 @@ feedRoutes.post('/feeds/starter-pack', async (c) => {
     return planLimitResponse(c, planViolation);
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ results, sidebar });
 });
 
@@ -542,8 +597,9 @@ feedRoutes.post('/feeds/:id/refresh', async (c) => {
   const result = await refreshFeedById(c.env.DB, feedId, {
     force: false,
     minCooldownMs: cooldownMs,
+    contentBucket: c.env.CONTENT_BUCKET,
   });
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ result, sidebar });
 });
 
@@ -570,7 +626,7 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
   const excludeSet = new Set(body.excludeIds ?? []);
   const freshnessCooldownMs = getPlanLimits(user.plan).cronPollIntervalMs;
 
-  const where: string[] = ['s.user_id = ?'];
+  const where: string[] = ['s.user_id = ?', "COALESCE(f.kind, 'rss') = 'rss'"];
   const binds: unknown[] = [user.id];
   if (body.folderId) {
     where.push('s.folder_id = ?');
@@ -600,6 +656,7 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
     refreshFeedById(c.env.DB, id, {
       force: false,
       minCooldownMs: freshnessCooldownMs,
+      contentBucket: c.env.CONTENT_BUCKET,
     })
   );
   const refreshedResults = settled.filter((r) => !r.skippedFresh);
@@ -610,12 +667,12 @@ feedRoutes.post('/feeds/refresh-all', async (c) => {
     `SELECT COUNT(*) AS cnt
      FROM subscriptions s
      JOIN feeds f ON f.id = s.feed_id
-     WHERE s.user_id = ? AND f.last_fetched_at IS NULL`
+     WHERE s.user_id = ? AND COALESCE(f.kind, 'rss') = 'rss' AND f.last_fetched_at IS NULL`
   )
     .bind(user.id)
     .first<{ cnt: number }>();
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
 
   return c.json({
     refreshedCount: refreshedResults.length,
@@ -681,7 +738,7 @@ feedRoutes.patch('/subscriptions/:id', async (c) => {
       .run();
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
@@ -703,15 +760,23 @@ feedRoutes.post('/subscriptions/reorder', async (c) => {
     }
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
 feedRoutes.delete('/subscriptions/:id', async (c) => {
   const user = c.get('user');
   const subId = c.req.param('id');
-  await c.env.DB.prepare('DELETE FROM subscriptions WHERE id = ? AND user_id = ?').bind(subId, user.id).run();
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sub = await c.env.DB.prepare('SELECT feed_id FROM subscriptions WHERE id = ? AND user_id = ?')
+    .bind(subId, user.id)
+    .first<{ feed_id: string }>();
+  if (sub) {
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM newsletter_inboxes WHERE feed_id = ? AND user_id = ?').bind(sub.feed_id, user.id),
+      c.env.DB.prepare('DELETE FROM subscriptions WHERE id = ? AND user_id = ?').bind(subId, user.id),
+    ]);
+  }
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
@@ -736,19 +801,21 @@ feedRoutes.post('/folders/reorder', async (c) => {
     }
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
 feedRoutes.post('/folders', async (c) => {
   const user = c.get('user');
-  const body = await c.req.json<{ name?: string }>().catch(() => ({} as { name?: string }));
+  const body = await c.req
+    .json<{ name?: string; icon?: string | null }>()
+    .catch(() => ({} as { name?: string; icon?: string | null }));
   const name = (body.name || '').trim();
   if (!name) return c.json({ error: 'Folder name is required' }, 400);
 
   try {
-    const id = await ensureFolder(c.env.DB, user, name);
-    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+    const id = await ensureFolder(c.env.DB, user, name, body.icon);
+    const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
     return c.json({ id, sidebar }, 201);
   } catch (err) {
     if (err instanceof PlanLimitError) {
@@ -762,14 +829,35 @@ feedRoutes.patch('/folders/:id', async (c) => {
   const user = c.get('user');
   const folderId = c.req.param('id');
   const body = await c.req
-    .json<{ name?: string; collapsed?: boolean; viewMode?: ViewMode | null }>()
-    .catch(() => ({} as { name?: string; collapsed?: boolean; viewMode?: ViewMode | null }));
+    .json<{ name?: string; icon?: string | null; collapsed?: boolean; viewMode?: ViewMode | null }>()
+    .catch(
+      () =>
+        ({} as {
+          name?: string;
+          icon?: string | null;
+          collapsed?: boolean;
+          viewMode?: ViewMode | null;
+        })
+    );
 
   const sets: string[] = [];
   const binds: unknown[] = [];
   if (typeof body.name === 'string' && body.name.trim()) {
+    const nextName = body.name.trim();
+    const conflict = await c.env.DB.prepare(
+      'SELECT id FROM folders WHERE user_id = ? AND name = ? AND id != ?'
+    )
+      .bind(user.id, nextName, folderId)
+      .first<{ id: string }>();
+    if (conflict) {
+      return c.json({ error: `A folder named "${nextName}" already exists.` }, 409);
+    }
     sets.push('name = ?');
-    binds.push(body.name.trim());
+    binds.push(nextName);
+  }
+  if ('icon' in body) {
+    sets.push('icon = ?');
+    binds.push(sanitizeFolderIcon(body.icon));
   }
   if (typeof body.collapsed === 'boolean') {
     sets.push('collapsed = ?');
@@ -787,7 +875,7 @@ feedRoutes.patch('/folders/:id', async (c) => {
       .run();
   }
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
@@ -798,22 +886,24 @@ feedRoutes.delete('/folders/:id', async (c) => {
     .bind(folderId, user.id)
     .run();
   await c.env.DB.prepare('DELETE FROM folders WHERE id = ? AND user_id = ?').bind(folderId, user.id).run();
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({ sidebar });
 });
 
 // OPML Import & Export
 feedRoutes.get('/opml/export', async (c) => {
   const user = c.get('user');
-  const snapshot = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const snapshot = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   const xml = generateOpml(
     snapshot.folders.map((f) => ({ id: f.id, name: f.name })),
-    snapshot.subscriptions.map((s) => ({
-      title: s.title,
-      url: s.url,
-      siteUrl: s.siteUrl,
-      folderId: s.folderId,
-    }))
+    snapshot.subscriptions
+      .filter((s) => s.kind !== 'newsletter')
+      .map((s) => ({
+        title: s.title,
+        url: s.url,
+        siteUrl: s.siteUrl,
+        folderId: s.folderId,
+      }))
   );
   return new Response(xml, {
     headers: {
@@ -952,7 +1042,7 @@ feedRoutes.post('/opml/import', async (c) => {
   const fetchLimit = body.fetchImmediately === false ? 0 : Math.min(10, createdFeedIds.length);
   if (fetchLimit > 0) {
     await runWithConcurrency(createdFeedIds.slice(0, fetchLimit), 6, (id) =>
-      refreshFeedById(c.env.DB, id, false)
+      refreshFeedById(c.env.DB, id, { force: false, contentBucket: c.env.CONTENT_BUCKET })
     );
   }
 
@@ -960,12 +1050,12 @@ feedRoutes.post('/opml/import', async (c) => {
     `SELECT COUNT(*) AS cnt
      FROM subscriptions s
      JOIN feeds f ON f.id = s.feed_id
-     WHERE s.user_id = ? AND f.last_fetched_at IS NULL`
+     WHERE s.user_id = ? AND COALESCE(f.kind, 'rss') = 'rss' AND f.last_fetched_at IS NULL`
   )
     .bind(user.id)
     .first<{ cnt: number }>();
 
-  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan);
+  const sidebar = await getSidebarSnapshot(c.env.DB, user.id, user.plan, getNewsletterEmailDomain(c.env));
   return c.json({
     imported,
     skippedByPlanLimit,

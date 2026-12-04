@@ -11,6 +11,8 @@ export interface PlanLimits {
   allowRegexRules: boolean;
   allowSavedSearches: boolean;
   allowFeverApi: boolean;
+  allowOfflineReading: boolean;
+  allowNewsletters: boolean;
   maxExtractionsPerDay: number | null; // null = unlimited
   archiveWindowDays: number | null; // null = permanent
   retainSavedAfterUnsubscribe: boolean;
@@ -33,6 +35,8 @@ export type PlanLimitType =
   | 'regex_rules'
   | 'saved_searches'
   | 'fever_api'
+  | 'offline_reading'
+  | 'newsletters'
   | 'extractions_daily';
 
 export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
@@ -46,6 +50,8 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     allowRegexRules: false,
     allowSavedSearches: false,
     allowFeverApi: false,
+    allowOfflineReading: false,
+    allowNewsletters: false,
     maxExtractionsPerDay: 10,
     archiveWindowDays: 30,
     retainSavedAfterUnsubscribe: false,
@@ -61,6 +67,8 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     allowRegexRules: true,
     allowSavedSearches: false,
     allowFeverApi: true,
+    allowOfflineReading: true,
+    allowNewsletters: false,
     maxExtractionsPerDay: null,
     archiveWindowDays: 365,
     retainSavedAfterUnsubscribe: true,
@@ -76,6 +84,8 @@ export const PLAN_LIMITS: Record<PlanTier, PlanLimits> = {
     allowRegexRules: true,
     allowSavedSearches: true,
     allowFeverApi: true,
+    allowOfflineReading: true,
+    allowNewsletters: true,
     maxExtractionsPerDay: null,
     archiveWindowDays: null, // permanent
     retainSavedAfterUnsubscribe: true,

@@ -190,6 +190,16 @@ export function checkFeverApiPermission(user: User): PlanLimitViolation | null {
   };
 }
 
+export function checkNewsletterPermission(user: User): PlanLimitViolation | null {
+  const limits = getPlanLimits(user.plan);
+  if (limits.allowNewsletters) return null;
+  return {
+    message: 'Newsletter-to-RSS inbox addresses are available on the Pro plan.',
+    limitType: 'newsletters',
+    requiredPlan: 'pro',
+  };
+}
+
 export async function checkDailyExtractionLimit(
   db: D1Database,
   user: User,

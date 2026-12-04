@@ -10,7 +10,7 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "wellspring-db",
+      "database_name": "wellspring-core",
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     },
@@ -19,9 +19,80 @@
       "database_name": "wellspring-analytics",
       "database_id": "00000000-0000-0000-0000-000000000001",
       "migrations_dir": "migrations-analytics"
+    },
+    {
+      "binding": "OPS_DB",
+      "database_name": "wellspring-ops",
+      "database_id": "00000000-0000-0000-0000-000000000002",
+      "migrations_dir": "migrations-ops"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "CONTENT_BUCKET",
+      "bucket_name": "wellspring-content"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE_KV",
+      "id": "00000000000000000000000000000001"
+    }
+  ],
+  "send_email": [
+    {
+      "name": "EMAIL"
     }
   ],
   "triggers": {
     "crons": ["*/5 * * * *"]
+  },
+  "env": {
+    "staging": {
+      "name": "wellspring-staging",
+      "vars": {
+        "ALLOW_DEV_PLAN_SWITCH": "true"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "wellspring-core-staging",
+          "database_id": "00000000-0000-0000-0000-000000000100",
+          "migrations_dir": "migrations"
+        },
+        {
+          "binding": "ANALYTICS_DB",
+          "database_name": "wellspring-analytics-staging",
+          "database_id": "00000000-0000-0000-0000-000000000101",
+          "migrations_dir": "migrations-analytics"
+        },
+        {
+          "binding": "OPS_DB",
+          "database_name": "wellspring-ops-staging",
+          "database_id": "00000000-0000-0000-0000-000000000102",
+          "migrations_dir": "migrations-ops"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "CONTENT_BUCKET",
+          "bucket_name": "wellspring-content-staging"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "CACHE_KV",
+          "id": "00000000000000000000000000000101"
+        }
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL"
+        }
+      ],
+      "triggers": {
+        "crons": ["*/30 * * * *"]
+      }
+    }
   }
 }

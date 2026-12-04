@@ -501,7 +501,13 @@ describe('HTTP route anti-DDoS invariants (/api/feeds/*)', () => {
       subscribedFeedIds,
     });
     return {
-      env: { DB: db, ANALYTICS_DB: db },
+      env: {
+        DB: db,
+        ANALYTICS_DB: db,
+        OPS_DB: db,
+        CONTENT_BUCKET: undefined as unknown as R2Bucket,
+        CACHE_KV: undefined as unknown as KVNamespace,
+      },
       cookie: `wellspring_session=${rawToken}`,
       feedsById,
     };

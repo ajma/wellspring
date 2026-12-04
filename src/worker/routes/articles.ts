@@ -1,8 +1,15 @@
 import { Hono } from 'hono';
 import type { AppContext } from '../env';
 import { requireAuth } from '../auth';
+import { enforceRateLimit } from '../security';
 import { fetchAndExtractArticle } from '../article-extractor';
+import {
+  getArticleBodiesBatch,
+  getArticleBody,
+  mergeAndPutFullContent,
+} from '../content-store';
 import { buildFtsQuery } from '../search';
+import { proxyFeedIconUrl } from './favicon';
 import {
   MARK_UNREAD_MAX_AGE_MS,
   getArchiveCutoffMs,
@@ -140,10 +147,12 @@ articleRoutes.get('/', async (c) => {
     ? 'LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?'
     : 'JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?';
 
+  const includeContent = c.req.query('includeContent') !== '0';
+
   const sql = `
     SELECT
-      a.id, a.feed_id, a.url, a.title, a.author, a.summary, a.content_html,
-      a.full_content_html, a.thumbnail_url, a.published_at,
+      a.id, a.feed_id, a.url, a.title, a.author, a.summary,
+      a.has_content, a.has_full_content, a.thumbnail_url, a.published_at,
       COALESCE(s.custom_title, f.title) AS feed_title,
       f.icon_url AS feed_icon_url,
       f.site_url AS feed_site_url,
@@ -176,8 +185,8 @@ articleRoutes.get('/', async (c) => {
       title: string;
       author: string | null;
       summary: string | null;
-      content_html: string | null;
-      full_content_html: string | null;
+      has_content: number;
+      has_full_content: number;
       thumbnail_url: string | null;
       published_at: number;
       feed_title: string;
@@ -194,19 +203,197 @@ articleRoutes.get('/', async (c) => {
   const hasMore = rawRows.length > limit;
   const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
 
-  // Fetch tags for these articles
+  // Fetch tags and (when requested) R2 HTML bodies in parallel
   const tagsByArticle = new Map<string, Array<{ id: string; name: string; color: string }>>();
-  if (pageRows.length > 0) {
-    const placeholders = pageRows.map(() => '?').join(',');
+  const idsNeedingBody = includeContent
+    ? pageRows.filter((r) => Boolean(r.has_content || r.has_full_content)).map((r) => r.id)
+    : [];
+
+  const [tagRes, bodiesById] = await Promise.all([
+    pageRows.length > 0
+      ? c.env.DB.prepare(
+          `SELECT at.article_id, t.id, t.name, t.color
+           FROM article_tags at
+           JOIN tags t ON t.id = at.tag_id
+           WHERE at.user_id = ? AND at.article_id IN (${pageRows.map(() => '?').join(',')})`
+        )
+          .bind(user.id, ...pageRows.map((r) => r.id))
+          .all<{ article_id: string; id: string; name: string; color: string }>()
+      : Promise.resolve({ results: [] as Array<{ article_id: string; id: string; name: string; color: string }> }),
+    idsNeedingBody.length > 0
+      ? getArticleBodiesBatch(c.env.CONTENT_BUCKET, idsNeedingBody)
+      : Promise.resolve(new Map<string, { contentHtml: string; fullContentHtml: string | null }>()),
+  ]);
+
+  for (const tr of tagRes.results ?? []) {
+    const list = tagsByArticle.get(tr.article_id) ?? [];
+    list.push({ id: tr.id, name: tr.name, color: tr.color });
+    tagsByArticle.set(tr.article_id, list);
+  }
+
+  const articles: Article[] = pageRows.map((r) => {
+    const hasContent = Boolean(r.has_content);
+    const hasFullContent = Boolean(r.has_full_content);
+    const body = bodiesById.get(r.id);
+    return {
+      id: r.id,
+      feedId: r.feed_id,
+      feedTitle: r.feed_title,
+      feedIconUrl: proxyFeedIconUrl(r.feed_id, r.feed_icon_url),
+      feedSiteUrl: r.feed_site_url,
+      folderId: r.folder_id,
+      url: r.url,
+      title: r.title,
+      author: r.author,
+      summary: r.summary || '',
+      contentHtml: includeContent ? (body?.contentHtml || '') : '',
+      fullContentHtml: includeContent ? (body?.fullContentHtml ?? null) : null,
+      hasContent,
+      hasFullContent,
+      bodyLoaded: includeContent || (!hasContent && !hasFullContent),
+      thumbnailUrl: r.thumbnail_url,
+      publishedAt: r.published_at,
+      isRead: Boolean(r.is_read),
+      isStarred: Boolean(r.is_starred),
+      isReadLater: Boolean(r.is_read_later),
+      isMuted: Boolean(r.is_muted),
+      tags: tagsByArticle.get(r.id) ?? [],
+    };
+  });
+
+  const lastRow = pageRows[pageRows.length - 1];
+  const nextCursor = hasMore && lastRow ? `${lastRow.published_at}:${lastRow.id}` : null;
+
+  return c.json({ articles, hasMore, nextCursor });
+});
+
+/**
+ * Clamps a client-provided mutation timestamp so skewed device clocks cannot
+ * stamp writes into the future and permanently win LWW conflict resolution.
+ */
+export function resolveClientWriteTimestamp(rawClientTs: unknown, now = Date.now()): number {
+  if (typeof rawClientTs === 'number' && Number.isFinite(rawClientTs) && rawClientTs > 0) {
+    return Math.min(Math.floor(rawClientTs), now);
+  }
+  return now;
+}
+
+articleRoutes.get('/offline-bundle', async (c) => {
+  const user = c.get('user');
+  const limits = getPlanLimits(user.plan);
+  if (!limits.allowOfflineReading) {
+    return c.json(
+      {
+        error: 'Offline reading is available on Plus and Pro plans.',
+        code: 'PLAN_LIMIT_REACHED',
+        limitType: 'offline_reading',
+        requiredPlan: 'plus',
+      },
+      403
+    );
+  }
+
+  const now = Date.now();
+  const archiveCutoff = getArchiveCutoffMs(user.plan, now);
+
+  type RawArticleRow = {
+    id: string;
+    feed_id: string;
+    feed_title: string;
+    feed_icon_url: string | null;
+    feed_site_url: string | null;
+    folder_id: string | null;
+    url: string;
+    title: string;
+    author: string | null;
+    summary: string | null;
+    has_content: number;
+    has_full_content: number;
+    thumbnail_url: string | null;
+    published_at: number;
+    is_read: number;
+    is_starred: number;
+    is_read_later: number;
+    is_muted: number;
+  };
+
+  const unreadWhere = [`${EFFECTIVE_IS_READ_SQL} = 0`, 'COALESCE(ua.is_muted, 0) = 0'];
+  const unreadBinds: unknown[] = [user.id, user.id];
+  if (archiveCutoff !== null) {
+    unreadWhere.push('a.published_at >= ?');
+    unreadBinds.push(archiveCutoff);
+  }
+  unreadBinds.push(300);
+
+  const savedSubJoin = limits.retainSavedAfterUnsubscribe
+    ? 'LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?'
+    : 'JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?';
+
+  const [unreadRes, savedRes] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT
+         a.id, a.feed_id,
+         COALESCE(s.custom_title, f.title) AS feed_title,
+         f.icon_url AS feed_icon_url,
+         f.site_url AS feed_site_url,
+         s.folder_id,
+         a.url, a.title, a.author, a.summary, a.has_content, a.has_full_content, a.thumbnail_url, a.published_at,
+         ${EFFECTIVE_IS_READ_SQL} AS is_read,
+         COALESCE(ua.is_starred, 0) AS is_starred,
+         COALESCE(ua.is_read_later, 0) AS is_read_later,
+         COALESCE(ua.is_muted, 0) AS is_muted
+       FROM articles a
+       JOIN feeds f ON f.id = a.feed_id
+       JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
+       LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+       WHERE ${unreadWhere.join(' AND ')}
+       ORDER BY a.published_at DESC
+       LIMIT ?`
+    )
+      .bind(...unreadBinds)
+      .all<RawArticleRow>(),
+    c.env.DB.prepare(
+      `SELECT
+         a.id, a.feed_id,
+         COALESCE(s.custom_title, f.title) AS feed_title,
+         f.icon_url AS feed_icon_url,
+         f.site_url AS feed_site_url,
+         s.folder_id,
+         a.url, a.title, a.author, a.summary, a.has_content, a.has_full_content, a.thumbnail_url, a.published_at,
+         ${EFFECTIVE_IS_READ_SQL} AS is_read,
+         COALESCE(ua.is_starred, 0) AS is_starred,
+         COALESCE(ua.is_read_later, 0) AS is_read_later,
+         COALESCE(ua.is_muted, 0) AS is_muted
+       FROM articles a
+       JOIN feeds f ON f.id = a.feed_id
+       ${savedSubJoin}
+       LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+       WHERE COALESCE(ua.is_starred, 0) = 1 OR COALESCE(ua.is_read_later, 0) = 1
+       ORDER BY a.published_at DESC
+       LIMIT 200`
+    )
+      .bind(user.id, user.id)
+      .all<RawArticleRow>(),
+  ]);
+
+  const seen = new Map<string, RawArticleRow>();
+  for (const r of [...(unreadRes.results ?? []), ...(savedRes.results ?? [])]) {
+    if (!seen.has(r.id)) seen.set(r.id, r);
+  }
+  const mergedRows = Array.from(seen.values());
+
+  const tagsByArticle = new Map<string, Array<{ id: string; name: string; color: string }>>();
+  for (let i = 0; i < mergedRows.length; i += 80) {
+    const chunkIds = mergedRows.slice(i, i + 80).map((r) => r.id);
+    const ph = chunkIds.map(() => '?').join(',');
     const { results: tagRows } = await c.env.DB.prepare(
       `SELECT at.article_id, t.id, t.name, t.color
        FROM article_tags at
        JOIN tags t ON t.id = at.tag_id
-       WHERE at.user_id = ? AND at.article_id IN (${placeholders})`
+       WHERE at.user_id = ? AND at.article_id IN (${ph})`
     )
-      .bind(user.id, ...pageRows.map((r) => r.id))
+      .bind(user.id, ...chunkIds)
       .all<{ article_id: string; id: string; name: string; color: string }>();
-
     for (const tr of tagRows ?? []) {
       const list = tagsByArticle.get(tr.article_id) ?? [];
       list.push({ id: tr.id, name: tr.name, color: tr.color });
@@ -214,32 +401,131 @@ articleRoutes.get('/', async (c) => {
     }
   }
 
-  const articles: Article[] = pageRows.map((r) => ({
-    id: r.id,
-    feedId: r.feed_id,
-    feedTitle: r.feed_title,
-    feedIconUrl: r.feed_icon_url,
-    feedSiteUrl: r.feed_site_url,
-    folderId: r.folder_id,
-    url: r.url,
-    title: r.title,
-    author: r.author,
-    summary: r.summary || '',
-    contentHtml: r.content_html || '',
-    fullContentHtml: r.full_content_html,
-    thumbnailUrl: r.thumbnail_url,
-    publishedAt: r.published_at,
-    isRead: Boolean(r.is_read),
-    isStarred: Boolean(r.is_starred),
-    isReadLater: Boolean(r.is_read_later),
-    isMuted: Boolean(r.is_muted),
-    tags: tagsByArticle.get(r.id) ?? [],
-  }));
+  const bodiesById = await getArticleBodiesBatch(
+    c.env.CONTENT_BUCKET,
+    mergedRows.filter((r) => Boolean(r.has_content || r.has_full_content)).map((r) => r.id)
+  );
 
-  const lastRow = pageRows[pageRows.length - 1];
-  const nextCursor = hasMore && lastRow ? `${lastRow.published_at}:${lastRow.id}` : null;
+  const articles: Article[] = mergedRows.map((r) => {
+    const body = bodiesById.get(r.id);
+    return {
+      id: r.id,
+      feedId: r.feed_id,
+      feedTitle: r.feed_title,
+      feedIconUrl: proxyFeedIconUrl(r.feed_id, r.feed_icon_url),
+      feedSiteUrl: r.feed_site_url,
+      folderId: r.folder_id,
+      url: r.url,
+      title: r.title,
+      author: r.author,
+      summary: r.summary ?? '',
+      contentHtml: body?.contentHtml ?? '',
+      fullContentHtml: body?.fullContentHtml ?? null,
+      hasContent: Boolean(r.has_content),
+      hasFullContent: Boolean(r.has_full_content),
+      bodyLoaded: true,
+      thumbnailUrl: r.thumbnail_url,
+      publishedAt: r.published_at,
+      isRead: Boolean(r.is_read),
+      isStarred: Boolean(r.is_starred),
+      isReadLater: Boolean(r.is_read_later),
+      isMuted: Boolean(r.is_muted),
+      tags: tagsByArticle.get(r.id) ?? [],
+    };
+  });
 
-  return c.json({ articles, hasMore, nextCursor });
+  return c.json({ articles, syncedAt: now });
+});
+
+articleRoutes.get('/unread-older-count', async (c) => {
+  const user = c.get('user');
+  const streamType = c.req.query('streamType') || 'all';
+  const streamId = c.req.query('streamId') || '';
+  const rawOlderThan = Number(c.req.query('olderThanMs'));
+  const cutoffMs =
+    Number.isFinite(rawOlderThan) && rawOlderThan > 0
+      ? rawOlderThan
+      : Date.now() - MARK_UNREAD_MAX_AGE_MS;
+
+  const limits = getPlanLimits(user.plan);
+  const archiveCutoff = getArchiveCutoffMs(user.plan);
+  const isSavedStream = streamType === 'starred' || streamType === 'read_later' || streamType === 'tag';
+  const useLeftSubJoin = isSavedStream && limits.retainSavedAfterUnsubscribe;
+
+  if (!isSavedStream && archiveCutoff !== null && cutoffMs < archiveCutoff) {
+    return c.json({ count: 0, cutoffMs });
+  }
+
+  const where: string[] = [
+    `${EFFECTIVE_IS_READ_SQL} = 0`,
+    'a.published_at <= ?',
+  ];
+  const binds: unknown[] = [user.id, user.id, cutoffMs];
+
+  if (streamType === 'starred') {
+    where.push('COALESCE(ua.is_starred, 0) = 1');
+  } else if (streamType === 'read_later') {
+    where.push('COALESCE(ua.is_read_later, 0) = 1');
+  } else {
+    where.push('COALESCE(ua.is_muted, 0) = 0');
+  }
+
+  if (!isSavedStream && archiveCutoff !== null) {
+    where.push('a.published_at >= ?');
+    binds.push(archiveCutoff);
+  }
+
+  if (streamType === 'folder' && streamId) {
+    where.push('s.folder_id = ?');
+    binds.push(streamId);
+  } else if (streamType === 'feed' && streamId) {
+    where.push('a.feed_id = ?');
+    binds.push(streamId);
+  } else if (streamType === 'tag' && streamId) {
+    where.push(
+      'EXISTS (SELECT 1 FROM article_tags at2 WHERE at2.article_id = a.id AND at2.user_id = ? AND at2.tag_id = ?)'
+    );
+    binds.push(user.id, streamId);
+  } else if (streamType === 'saved_search' && streamId) {
+    const ss = await c.env.DB.prepare(
+      'SELECT query FROM saved_searches WHERE id = ? AND user_id = ?'
+    )
+      .bind(streamId, user.id)
+      .first<{ query: string }>();
+    if (!ss) {
+      return c.json({ count: 0, cutoffMs });
+    }
+    const ftsQuery = buildFtsQuery(ss.query);
+    const pattern = `%${ss.query.toLowerCase()}%`;
+    if (ftsQuery) {
+      where.push(
+        '(a.rowid IN (SELECT rowid FROM articles_fts WHERE articles_fts MATCH ?) OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
+      );
+      binds.push(ftsQuery, pattern);
+    } else {
+      where.push(
+        '(LOWER(a.title) LIKE ? OR LOWER(COALESCE(a.summary, \'\')) LIKE ? OR LOWER(COALESCE(a.author, \'\')) LIKE ? OR LOWER(COALESCE(s.custom_title, f.title)) LIKE ?)'
+      );
+      binds.push(pattern, pattern, pattern, pattern);
+    }
+  }
+
+  const subJoin = useLeftSubJoin
+    ? 'LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?'
+    : 'JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?';
+
+  const row = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS cnt
+     FROM articles a
+     JOIN feeds f ON f.id = a.feed_id
+     ${subJoin}
+     LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
+     WHERE ${where.join(' AND ')}`
+  )
+    .bind(...binds)
+    .first<{ cnt: number }>();
+
+  return c.json({ count: Number(row?.cnt || 0), cutoffMs });
 });
 
 articleRoutes.get('/:id', async (c) => {
@@ -250,8 +536,8 @@ articleRoutes.get('/:id', async (c) => {
   const r = limits.retainSavedAfterUnsubscribe
     ? await c.env.DB.prepare(
         `SELECT
-           a.id, a.feed_id, a.url, a.title, a.author, a.summary, a.content_html,
-           a.full_content_html, a.thumbnail_url, a.published_at,
+           a.id, a.feed_id, a.url, a.title, a.author, a.summary,
+           a.has_content, a.has_full_content, a.thumbnail_url, a.published_at,
            COALESCE(s.custom_title, f.title) AS feed_title,
            f.icon_url AS feed_icon_url,
            f.site_url AS feed_site_url,
@@ -280,8 +566,8 @@ articleRoutes.get('/:id', async (c) => {
           title: string;
           author: string | null;
           summary: string | null;
-          content_html: string | null;
-          full_content_html: string | null;
+          has_content: number;
+          has_full_content: number;
           thumbnail_url: string | null;
           published_at: number;
           feed_title: string;
@@ -295,8 +581,8 @@ articleRoutes.get('/:id', async (c) => {
         }>()
     : await c.env.DB.prepare(
         `SELECT
-           a.id, a.feed_id, a.url, a.title, a.author, a.summary, a.content_html,
-           a.full_content_html, a.thumbnail_url, a.published_at,
+           a.id, a.feed_id, a.url, a.title, a.author, a.summary,
+           a.has_content, a.has_full_content, a.thumbnail_url, a.published_at,
            COALESCE(s.custom_title, f.title) AS feed_title,
            f.icon_url AS feed_icon_url,
            f.site_url AS feed_site_url,
@@ -319,8 +605,8 @@ articleRoutes.get('/:id', async (c) => {
           title: string;
           author: string | null;
           summary: string | null;
-          content_html: string | null;
-          full_content_html: string | null;
+          has_content: number;
+          has_full_content: number;
           thumbnail_url: string | null;
           published_at: number;
           feed_title: string;
@@ -335,35 +621,43 @@ articleRoutes.get('/:id', async (c) => {
 
   if (!r) return c.json({ error: 'Article not found' }, 404);
 
-  const { results: tagRows } = await c.env.DB.prepare(
-    `SELECT t.id, t.name, t.color
-     FROM article_tags at
-     JOIN tags t ON t.id = at.tag_id
-     WHERE at.user_id = ? AND at.article_id = ?`
-  )
-    .bind(user.id, articleId)
-    .all<{ id: string; name: string; color: string }>();
+  const [tagRes, body] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT t.id, t.name, t.color
+       FROM article_tags at
+       JOIN tags t ON t.id = at.tag_id
+       WHERE at.user_id = ? AND at.article_id = ?`
+    )
+      .bind(user.id, articleId)
+      .all<{ id: string; name: string; color: string }>(),
+    r.has_content || r.has_full_content
+      ? getArticleBody(c.env.CONTENT_BUCKET, articleId)
+      : Promise.resolve(null),
+  ]);
 
   const article: Article = {
     id: r.id,
     feedId: r.feed_id,
     feedTitle: r.feed_title,
-    feedIconUrl: r.feed_icon_url,
+    feedIconUrl: proxyFeedIconUrl(r.feed_id, r.feed_icon_url),
     feedSiteUrl: r.feed_site_url,
     folderId: r.folder_id,
     url: r.url,
     title: r.title,
     author: r.author,
     summary: r.summary || '',
-    contentHtml: r.content_html || '',
-    fullContentHtml: r.full_content_html,
+    contentHtml: body?.contentHtml || '',
+    fullContentHtml: body?.fullContentHtml ?? null,
+    hasContent: Boolean(r.has_content),
+    hasFullContent: Boolean(r.has_full_content),
+    bodyLoaded: true,
     thumbnailUrl: r.thumbnail_url,
     publishedAt: r.published_at,
     isRead: Boolean(r.is_read),
     isStarred: Boolean(r.is_starred),
     isReadLater: Boolean(r.is_read_later),
     isMuted: Boolean(r.is_muted),
-    tags: tagRows ?? [],
+    tags: tagRes.results ?? [],
   };
 
   return c.json({ article });
@@ -372,38 +666,49 @@ articleRoutes.get('/:id', async (c) => {
 articleRoutes.post('/:id/read', async (c) => {
   const user = c.get('user');
   const articleId = c.req.param('id');
-  const body = await c.req.json<{ isRead?: boolean }>().catch(() => ({} as { isRead?: boolean }));
+  const body = await c.req
+    .json<{ isRead?: boolean; clientUpdatedAt?: number }>()
+    .catch(() => ({} as { isRead?: boolean; clientUpdatedAt?: number }));
   const isRead = body.isRead !== false ? 1 : 0;
   const now = Date.now();
+  const hasClientTs =
+    typeof body.clientUpdatedAt === 'number' && Number.isFinite(body.clientUpdatedAt) && body.clientUpdatedAt > 0;
+  const writeTs = resolveClientWriteTimestamp(body.clientUpdatedAt, now);
 
-  if (isRead === 0) {
+  if (isRead === 0 || hasClientTs) {
     const existing = await c.env.DB.prepare(
-      `SELECT a.published_at, ${EFFECTIVE_IS_READ_SQL} AS is_read
+      `SELECT a.published_at, ${EFFECTIVE_IS_READ_SQL} AS is_read,
+              COALESCE(ua.read_updated_at, ua.read_at, 0) AS last_read_updated_at
        FROM articles a
        LEFT JOIN subscriptions s ON s.feed_id = a.feed_id AND s.user_id = ?
        LEFT JOIN user_articles ua ON ua.article_id = a.id AND ua.user_id = ?
        WHERE a.id = ?`
     )
       .bind(user.id, user.id, articleId)
-      .first<{ published_at: number; is_read: number }>();
+      .first<{ published_at: number; is_read: number; last_read_updated_at: number }>();
 
     if (!existing) {
       return c.json({ error: 'Article not found' }, 404);
     }
 
-    if (Boolean(existing.is_read) && now - existing.published_at >= MARK_UNREAD_MAX_AGE_MS) {
+    if (hasClientTs && Number(existing.last_read_updated_at || 0) > writeTs) {
+      return c.json({ ok: true, isRead: Boolean(existing.is_read), skippedStale: true });
+    }
+
+    if (isRead === 0 && Boolean(existing.is_read) && now - existing.published_at >= MARK_UNREAD_MAX_AGE_MS) {
       return c.json({ error: 'Articles 30 days or older cannot be marked unread.' }, 400);
     }
   }
 
   await c.env.DB.prepare(
-    `INSERT INTO user_articles (user_id, article_id, is_read, read_at)
-     VALUES (?, ?, ?, ?)
+    `INSERT INTO user_articles (user_id, article_id, is_read, read_at, read_updated_at)
+     VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(user_id, article_id) DO UPDATE SET
-       is_read = excluded.is_read,
-       read_at = CASE WHEN excluded.is_read = 1 THEN excluded.read_at ELSE NULL END`
+       is_read = CASE WHEN COALESCE(user_articles.read_updated_at, user_articles.read_at, 0) <= excluded.read_updated_at THEN excluded.is_read ELSE user_articles.is_read END,
+       read_at = CASE WHEN COALESCE(user_articles.read_updated_at, user_articles.read_at, 0) <= excluded.read_updated_at THEN (CASE WHEN excluded.is_read = 1 THEN excluded.read_at ELSE NULL END) ELSE user_articles.read_at END,
+       read_updated_at = MAX(COALESCE(user_articles.read_updated_at, user_articles.read_at, 0), excluded.read_updated_at)`
   )
-    .bind(user.id, articleId, isRead, isRead ? now : null)
+    .bind(user.id, articleId, isRead, isRead ? writeTs : null, writeTs)
     .run();
 
   return c.json({ ok: true, isRead: Boolean(isRead) });
@@ -412,12 +717,30 @@ articleRoutes.post('/:id/read', async (c) => {
 articleRoutes.post('/:id/star', async (c) => {
   const user = c.get('user');
   const articleId = c.req.param('id');
-  const body = await c.req.json<{ isStarred?: boolean }>().catch(() => ({} as { isStarred?: boolean }));
+  const body = await c.req
+    .json<{ isStarred?: boolean; clientUpdatedAt?: number }>()
+    .catch(() => ({} as { isStarred?: boolean; clientUpdatedAt?: number }));
   const isStarred = body.isStarred !== false ? 1 : 0;
   const now = Date.now();
+  const hasClientTs =
+    typeof body.clientUpdatedAt === 'number' && Number.isFinite(body.clientUpdatedAt) && body.clientUpdatedAt > 0;
+  const writeTs = resolveClientWriteTimestamp(body.clientUpdatedAt, now);
+
+  if (hasClientTs) {
+    const existing = await c.env.DB.prepare(
+      `SELECT is_starred, COALESCE(starred_updated_at, starred_at, 0) AS last_starred_updated_at
+       FROM user_articles
+       WHERE user_id = ? AND article_id = ?`
+    )
+      .bind(user.id, articleId)
+      .first<{ is_starred: number; last_starred_updated_at: number }>();
+    if (existing && Number(existing.last_starred_updated_at || 0) > writeTs) {
+      return c.json({ ok: true, isStarred: Boolean(existing.is_starred), skippedStale: true });
+    }
+  }
 
   await c.env.DB.prepare(
-    `INSERT INTO user_articles (user_id, article_id, is_read, is_starred, starred_at)
+    `INSERT INTO user_articles (user_id, article_id, is_read, is_starred, starred_at, starred_updated_at)
      VALUES (
        ?,
        ?,
@@ -429,13 +752,15 @@ articleRoutes.post('/:id/star', async (c) => {
          0
        ),
        ?,
+       ?,
        ?
      )
      ON CONFLICT(user_id, article_id) DO UPDATE SET
-       is_starred = excluded.is_starred,
-       starred_at = CASE WHEN excluded.is_starred = 1 THEN excluded.starred_at ELSE NULL END`
+       is_starred = CASE WHEN COALESCE(user_articles.starred_updated_at, user_articles.starred_at, 0) <= excluded.starred_updated_at THEN excluded.is_starred ELSE user_articles.is_starred END,
+       starred_at = CASE WHEN COALESCE(user_articles.starred_updated_at, user_articles.starred_at, 0) <= excluded.starred_updated_at THEN (CASE WHEN excluded.is_starred = 1 THEN excluded.starred_at ELSE NULL END) ELSE user_articles.starred_at END,
+       starred_updated_at = MAX(COALESCE(user_articles.starred_updated_at, user_articles.starred_at, 0), excluded.starred_updated_at)`
   )
-    .bind(user.id, articleId, user.id, articleId, isStarred, isStarred ? now : null)
+    .bind(user.id, articleId, user.id, articleId, isStarred, isStarred ? writeTs : null, writeTs)
     .run();
 
   return c.json({ ok: true, isStarred: Boolean(isStarred) });
@@ -444,12 +769,30 @@ articleRoutes.post('/:id/star', async (c) => {
 articleRoutes.post('/:id/read-later', async (c) => {
   const user = c.get('user');
   const articleId = c.req.param('id');
-  const body = await c.req.json<{ isReadLater?: boolean }>().catch(() => ({} as { isReadLater?: boolean }));
+  const body = await c.req
+    .json<{ isReadLater?: boolean; clientUpdatedAt?: number }>()
+    .catch(() => ({} as { isReadLater?: boolean; clientUpdatedAt?: number }));
   const isReadLater = body.isReadLater !== false ? 1 : 0;
   const now = Date.now();
+  const hasClientTs =
+    typeof body.clientUpdatedAt === 'number' && Number.isFinite(body.clientUpdatedAt) && body.clientUpdatedAt > 0;
+  const writeTs = resolveClientWriteTimestamp(body.clientUpdatedAt, now);
+
+  if (hasClientTs) {
+    const existing = await c.env.DB.prepare(
+      `SELECT is_read_later, COALESCE(read_later_updated_at, read_later_at, 0) AS last_read_later_updated_at
+       FROM user_articles
+       WHERE user_id = ? AND article_id = ?`
+    )
+      .bind(user.id, articleId)
+      .first<{ is_read_later: number; last_read_later_updated_at: number }>();
+    if (existing && Number(existing.last_read_later_updated_at || 0) > writeTs) {
+      return c.json({ ok: true, isReadLater: Boolean(existing.is_read_later), skippedStale: true });
+    }
+  }
 
   await c.env.DB.prepare(
-    `INSERT INTO user_articles (user_id, article_id, is_read, is_read_later, read_later_at)
+    `INSERT INTO user_articles (user_id, article_id, is_read, is_read_later, read_later_at, read_later_updated_at)
      VALUES (
        ?,
        ?,
@@ -461,13 +804,15 @@ articleRoutes.post('/:id/read-later', async (c) => {
          0
        ),
        ?,
+       ?,
        ?
      )
      ON CONFLICT(user_id, article_id) DO UPDATE SET
-       is_read_later = excluded.is_read_later,
-       read_later_at = CASE WHEN excluded.is_read_later = 1 THEN excluded.read_later_at ELSE NULL END`
+       is_read_later = CASE WHEN COALESCE(user_articles.read_later_updated_at, user_articles.read_later_at, 0) <= excluded.read_later_updated_at THEN excluded.is_read_later ELSE user_articles.is_read_later END,
+       read_later_at = CASE WHEN COALESCE(user_articles.read_later_updated_at, user_articles.read_later_at, 0) <= excluded.read_later_updated_at THEN (CASE WHEN excluded.is_read_later = 1 THEN excluded.read_later_at ELSE NULL END) ELSE user_articles.read_later_at END,
+       read_later_updated_at = MAX(COALESCE(user_articles.read_later_updated_at, user_articles.read_later_at, 0), excluded.read_later_updated_at)`
   )
-    .bind(user.id, articleId, user.id, articleId, isReadLater, isReadLater ? now : null)
+    .bind(user.id, articleId, user.id, articleId, isReadLater, isReadLater ? writeTs : null, writeTs)
     .run();
 
   return c.json({ ok: true, isReadLater: Boolean(isReadLater) });
@@ -475,12 +820,15 @@ articleRoutes.post('/:id/read-later', async (c) => {
 
 articleRoutes.post('/mark-batch-read', async (c) => {
   const user = c.get('user');
-  const body = await c.req.json<{ articleIds?: string[]; isRead?: boolean }>().catch(() => ({} as { articleIds?: string[]; isRead?: boolean }));
+  const body = await c.req
+    .json<{ articleIds?: string[]; isRead?: boolean; clientUpdatedAt?: number }>()
+    .catch(() => ({} as { articleIds?: string[]; isRead?: boolean; clientUpdatedAt?: number }));
   const ids = (body.articleIds ?? []).slice(0, 500);
   if (ids.length === 0) return c.json({ ok: true, updated: 0 });
 
   const isRead = body.isRead !== false ? 1 : 0;
   const now = Date.now();
+  const writeTs = resolveClientWriteTimestamp(body.clientUpdatedAt, now);
 
   let targetIds = ids;
   if (isRead === 0) {
@@ -508,12 +856,13 @@ articleRoutes.post('/mark-batch-read', async (c) => {
 
   const stmts = targetIds.map((articleId) =>
     c.env.DB.prepare(
-      `INSERT INTO user_articles (user_id, article_id, is_read, read_at)
-       VALUES (?, ?, ?, ?)
+      `INSERT INTO user_articles (user_id, article_id, is_read, read_at, read_updated_at)
+       VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(user_id, article_id) DO UPDATE SET
-         is_read = excluded.is_read,
-         read_at = CASE WHEN excluded.is_read = 1 THEN excluded.read_at ELSE NULL END`
-    ).bind(user.id, articleId, isRead, isRead ? now : null)
+         is_read = CASE WHEN COALESCE(user_articles.read_updated_at, user_articles.read_at, 0) <= excluded.read_updated_at THEN excluded.is_read ELSE user_articles.is_read END,
+         read_at = CASE WHEN COALESCE(user_articles.read_updated_at, user_articles.read_at, 0) <= excluded.read_updated_at THEN (CASE WHEN excluded.is_read = 1 THEN excluded.read_at ELSE NULL END) ELSE user_articles.read_at END,
+         read_updated_at = MAX(COALESCE(user_articles.read_updated_at, user_articles.read_at, 0), excluded.read_updated_at)`
+    ).bind(user.id, articleId, isRead, isRead ? writeTs : null, writeTs)
   );
 
   for (let i = 0; i < stmts.length; i += 80) {
@@ -526,17 +875,26 @@ articleRoutes.post('/mark-batch-read', async (c) => {
 articleRoutes.post('/mark-all-read', async (c) => {
   const user = c.get('user');
   const body = await c.req
-    .json<{ streamType?: string; streamId?: string; olderThanMs?: number }>()
-    .catch(() => ({} as { streamType?: string; streamId?: string; olderThanMs?: number }));
+    .json<{ streamType?: string; streamId?: string; olderThanMs?: number; clientUpdatedAt?: number }>()
+    .catch(
+      () =>
+        ({} as {
+          streamType?: string;
+          streamId?: string;
+          olderThanMs?: number;
+          clientUpdatedAt?: number;
+        })
+    );
 
   const streamType = body.streamType || 'all';
   const streamId = body.streamId || '';
   const now = Date.now();
+  const writeTs = resolveClientWriteTimestamp(body.clientUpdatedAt, now);
 
   // For subscription-scoped streams (all, dashboard, folder, feed), advance the
   // O(1) marked_all_read_at watermark instead of inserting user_articles rows for every article.
   if (streamType === 'all' || streamType === 'dashboard' || streamType === 'folder' || streamType === 'feed') {
-    const cutoff = body.olderThanMs ?? now;
+    const cutoff = body.olderThanMs !== undefined ? Math.min(body.olderThanMs, writeTs) : writeTs;
     const subWhere: string[] = ['user_id = ?'];
     const subBinds: unknown[] = [user.id];
     const scopeWhere: string[] = ['s.user_id = ?'];
@@ -597,18 +955,20 @@ articleRoutes.post('/mark-all-read', async (c) => {
          WHERE ${subWhere.join(' AND ')}`
       ).bind(cutoff, ...subBinds),
       // 2. Flip any existing explicit is_read = 0 overrides (e.g. "keep unread" or starred-while-unread)
+      //    whose read_updated_at is not newer than this mark-all-read's writeTs (LWW protection).
       c.env.DB.prepare(
         `UPDATE user_articles
-         SET is_read = 1, read_at = COALESCE(read_at, ?)
+         SET is_read = 1, read_at = COALESCE(read_at, ?), read_updated_at = MAX(COALESCE(read_updated_at, 0), ?)
          WHERE user_id = ?
            AND is_read = 0
+           AND COALESCE(read_updated_at, 0) <= ?
            AND article_id IN (
              SELECT a.id
              FROM articles a
              JOIN subscriptions s ON s.feed_id = a.feed_id
              WHERE ${scopeWhere.join(' AND ')} AND a.published_at <= ?
            )`
-      ).bind(now, user.id, ...scopeBinds, cutoff),
+      ).bind(writeTs, writeTs, user.id, writeTs, ...scopeBinds, cutoff),
     ];
 
     // 3. Cover rare future-dated RSS items (> now) without pushing the watermark into the future
@@ -815,6 +1175,18 @@ articleRoutes.post('/:id/tags', async (c) => {
 
 articleRoutes.post('/:id/extract', async (c) => {
   const user = c.get('user');
+  const rl = await enforceRateLimit({
+    scope: 'articles:extract',
+    key: user.id,
+    maxRequests: 30,
+    windowSec: 15 * 60,
+    binding: c.env.RATE_LIMIT_API,
+    kv: c.env.CACHE_KV,
+  });
+  if (!rl.allowed) {
+    c.header('Retry-After', String(rl.retryAfterSec));
+    return c.json({ error: 'Too many full-text extraction requests. Please try again shortly.' }, 429);
+  }
   const articleId = c.req.param('id');
 
   const quota = await checkDailyExtractionLimit(c.env.DB, user);
@@ -822,27 +1194,39 @@ articleRoutes.post('/:id/extract', async (c) => {
     return planLimitResponse(c, quota.violation);
   }
 
-  const row = await c.env.DB.prepare('SELECT id, url, full_content_html FROM articles WHERE id = ?')
+  const row = await c.env.DB.prepare('SELECT id, url, has_full_content FROM articles WHERE id = ?')
     .bind(articleId)
-    .first<{ id: string; url: string; full_content_html: string | null }>();
+    .first<{ id: string; url: string; has_full_content: number }>();
 
   if (!row) return c.json({ error: 'Article not found' }, 404);
+  if (!row.url || !/^https?:\/\//i.test(row.url)) {
+    return c.json(
+      { error: 'This newsletter issue already contains its full email content and has no external web link to extract.' },
+      400
+    );
+  }
 
   const force = c.req.query('force') === '1';
-  if (row.full_content_html && !force) {
-    const usedToday = quota.limit !== null ? await recordDailyExtraction(c.env.DB, user.id) : 0;
-    return c.json({
-      fullContentHtml: row.full_content_html,
-      cached: true,
-      extractionsToday: usedToday,
-      maxExtractionsPerDay: quota.limit,
-    });
+  if (row.has_full_content && !force) {
+    const existingBody = await getArticleBody(c.env.CONTENT_BUCKET, articleId);
+    if (existingBody?.fullContentHtml) {
+      const usedToday = quota.limit !== null ? await recordDailyExtraction(c.env.DB, user.id) : 0;
+      return c.json({
+        fullContentHtml: existingBody.fullContentHtml,
+        cached: true,
+        extractionsToday: usedToday,
+        maxExtractionsPerDay: quota.limit,
+      });
+    }
   }
 
   try {
     const extracted = await fetchAndExtractArticle(row.url);
-    await c.env.DB.prepare('UPDATE articles SET full_content_html = ? WHERE id = ?')
-      .bind(extracted, articleId)
+    const meta = await mergeAndPutFullContent(c.env.CONTENT_BUCKET, articleId, extracted);
+    await c.env.DB.prepare(
+      'UPDATE articles SET has_content = ?, has_full_content = 1, content_bytes = ? WHERE id = ?'
+    )
+      .bind(meta.hasContent ? 1 : 0, meta.bytes, articleId)
       .run();
     const usedToday = quota.limit !== null ? await recordDailyExtraction(c.env.DB, user.id) : 0;
     return c.json({

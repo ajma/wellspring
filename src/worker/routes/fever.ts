@@ -7,6 +7,7 @@ import {
   resolveEffectivePlan,
 } from '../../shared/types';
 import { EFFECTIVE_IS_READ_SQL } from './articles';
+import { getArticleBodiesBatch } from '../content-store';
 
 export const feverRoutes = new Hono<AppContext>();
 
@@ -67,7 +68,7 @@ async function extractFeverParams(c: Context<AppContext>): Promise<Record<string
 }
 
 function hasParam(params: Record<string, string>, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(params, key);
+  return Object.hasOwn(params, key);
 }
 
 async function handleFeverRequest(c: Context<AppContext>) {
@@ -404,11 +405,14 @@ async function handleFeverRequest(c: Context<AppContext>) {
           .first<{ cnt: number }>(),
         c.env.DB.prepare(
           `SELECT
+             a.id AS article_id,
              a.rowid AS item_rowid,
              f.rowid AS feed_rowid,
              a.title,
              COALESCE(a.author, '') AS author,
-             COALESCE(a.full_content_html, a.content_html, a.summary, '') AS html,
+             COALESCE(a.summary, '') AS summary,
+             a.has_content,
+             a.has_full_content,
              a.url,
              COALESCE(ua.is_starred, 0) AS is_saved,
              ${EFFECTIVE_IS_READ_SQL} AS is_read,
@@ -423,11 +427,14 @@ async function handleFeverRequest(c: Context<AppContext>) {
         )
           .bind(...binds)
           .all<{
+            article_id: string;
             item_rowid: number;
             feed_rowid: number;
             title: string;
             author: string;
-            html: string;
+            summary: string;
+            has_content: number;
+            has_full_content: number;
             url: string;
             is_saved: number;
             is_read: number;
@@ -435,18 +442,27 @@ async function handleFeverRequest(c: Context<AppContext>) {
           }>(),
       ]);
 
+      const rawItems = itemsRes.results ?? [];
+      const bodiesById = await getArticleBodiesBatch(
+        c.env.CONTENT_BUCKET,
+        rawItems.filter((item) => Boolean(item.has_content || item.has_full_content)).map((item) => item.article_id)
+      );
+
       response.total_items = Number(totalRow?.cnt || 0);
-      response.items = (itemsRes.results ?? []).map((item) => ({
-        id: item.item_rowid,
-        feed_id: item.feed_rowid,
-        title: item.title,
-        author: item.author,
-        html: item.html,
-        url: item.url,
-        is_saved: item.is_saved ? 1 : 0,
-        is_read: item.is_read ? 1 : 0,
-        created_on_time: Math.floor(item.published_at / 1000),
-      }));
+      response.items = rawItems.map((item) => {
+        const body = bodiesById.get(item.article_id);
+        return {
+          id: item.item_rowid,
+          feed_id: item.feed_rowid,
+          title: item.title,
+          author: item.author,
+          html: body?.fullContentHtml || body?.contentHtml || item.summary || '',
+          url: item.url,
+          is_saved: item.is_saved ? 1 : 0,
+          is_read: item.is_read ? 1 : 0,
+          created_on_time: Math.floor(item.published_at / 1000),
+        };
+      });
     }
   }
 
