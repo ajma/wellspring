@@ -1016,7 +1016,7 @@ describe('Inbound email routing, ingestion & privacy invariants', () => {
     const recorded = await recordTelemetryEvents(
       mockAnalyticsDb,
       h.env.DB,
-      h.userState.id,
+      { period: 'w0', readerKey: 'test-reader-key' },
       [{ eventType: 'article_open', articleId: 'art-private', feedId: inbox.feedId, surface: 'list' }]
     );
     expect(recorded).toBe(0);

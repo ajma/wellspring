@@ -128,6 +128,15 @@ export const LegalPage: React.FC<LegalPageProps> = ({
                 Wellspring Reader is a reader-funded RSS service. We do not sell your personal data, run
                 third-party ad networks, or build cross-site tracking profiles.
               </p>
+              <p>
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  We do not track or profile what you read.
+                </strong>{' '}
+                Beyond syncing your own read, starred, and read-later state so your reader works across
+                devices, your reading activity is never recorded in analytics in a form that can be linked
+                back to your account — on every plan, including Free. Privacy is not a paid upgrade here,
+                and there is no setting you need to find and switch off.
+              </p>
             </section>
 
             <section className="space-y-2">
@@ -146,10 +155,30 @@ export const LegalPage: React.FC<LegalPageProps> = ({
                   preferences, and read/starred/read-later state.
                 </li>
                 <li>
-                  <strong style={{ color: 'var(--text-primary)' }}>First-party engagement telemetry:</strong>{' '}
-                  Lightweight in-app events (article opens, reading dwell time, stars, and outbound clicks)
-                  stored in our isolated analytics database to power in-app Popular Articles and Site
-                  Suggestions. We never share this data with advertisers.
+                  <strong style={{ color: 'var(--text-primary)' }}>Anonymous engagement counts:</strong>{' '}
+                  Per-article and per-feed daily totals — opens, reading time, stars, saves, and outbound
+                  clicks — recorded against a rotating anonymous reader key rather than your account. The
+                  key is derived from a random salt that we hold only temporarily and never archive, so once
+                  it rotates the records cannot be traced to you. These counts power in-app Popular Articles
+                  and Site Suggestions, and are only surfaced once enough separate readers are behind them
+                  that no individual&rsquo;s reading can be inferred. We never share this data with
+                  advertisers.
+                </li>
+                <li>
+                  <strong style={{ color: 'var(--text-primary)' }}>Short-lived diagnostic events:</strong>{' '}
+                  The same anonymous events are also kept briefly in raw form for troubleshooting, then
+                  automatically deleted after 7 days. Nothing in our analytics database stores your account
+                  identifier.
+                </li>
+                <li>
+                  <strong style={{ color: 'var(--text-primary)' }}>Newsletter email:</strong> If you create
+                  a newsletter inbox address, we receive and store the newsletters sent to it — sender,
+                  subject, and message content — so they can appear as articles in your reader. These are
+                  private to your account and are excluded from all community analytics.
+                </li>
+                <li>
+                  <strong style={{ color: 'var(--text-primary)' }}>Support correspondence:</strong> If you
+                  email support or open a ticket, we store your messages and our replies so we can help you.
                 </li>
                 <li>
                   <strong style={{ color: 'var(--text-primary)' }}>Security &amp; sessions:</strong>{' '}
@@ -196,13 +225,51 @@ export const LegalPage: React.FC<LegalPageProps> = ({
                 permanently delete your account and personal reading data anytime from{' '}
                 <strong style={{ color: 'var(--text-primary)' }}>Settings → Account</strong>. Deleting your
                 account immediately removes your user record, sessions, subscriptions, folders, tags, rules,
-                reading state, and user-linked analytics events.
+                reading state, newsletter inboxes, and any analytics rows still resolvable to you. Older
+                anonymous engagement counts are retained: they contain no account identifier and cannot be
+                linked back to you, so they survive only as part of aggregate totals.
               </p>
             </section>
 
             <section className="space-y-2">
               <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
-                6. Contact
+                6. Why we are allowed to process this
+              </h2>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>
+                  <strong style={{ color: 'var(--text-primary)' }}>Your account, library, and reading
+                  state</strong> — necessary to provide the service you signed up for.
+                </li>
+                <li>
+                  <strong style={{ color: 'var(--text-primary)' }}>Anonymous engagement counts and abuse
+                  counters</strong> — our legitimate interest in running, securing, and improving a
+                  discovery feature, using data that is not linked to you.
+                </li>
+                <li>
+                  We do not rely on consent for behavioural profiling, because we do not do behavioural
+                  profiling.
+                </li>
+              </ul>
+            </section>
+
+            <section className="space-y-2">
+              <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                7. How long we keep things
+              </h2>
+              <ul className="list-disc pl-5 space-y-1.5">
+                <li>Raw diagnostic events: 7 days, then permanently deleted.</li>
+                <li>
+                  Anonymous engagement counts: retained indefinitely as aggregate totals, with no account
+                  identifier.
+                </li>
+                <li>Sessions: until you sign out or the session expires.</li>
+                <li>Account, library, and newsletter content: until you delete your account.</li>
+              </ul>
+            </section>
+
+            <section className="space-y-2">
+              <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+                8. Contact
               </h2>
               <p>
                 Questions or privacy requests? Email us at{' '}

@@ -89,6 +89,29 @@ describe('Admin resource cost & margin calculator', () => {
     expect(sim.usage.mainDbEstimatedBytes).toBeLessThan(sim.usage.r2ContentEstimatedBytes ?? 0);
   });
 
+  it('caps simulated raw telemetry_events at the 7-day retention window while retaining rollups', () => {
+    const yr1 = simulateScaleEconomics({
+      freeUsers: 9_500,
+      plusUsers: 400,
+      proUsers: 100,
+      archiveMonths: 12,
+    });
+    const yr5 = simulateScaleEconomics({
+      freeUsers: 9_500,
+      plusUsers: 400,
+      proUsers: 100,
+      archiveMonths: 60,
+    });
+
+    // Raw telemetry_events stay bounded to the 7-day rolling window regardless of archiveMonths
+    expect(yr1.usage.telemetryEventsTotal).toBe(yr5.usage.telemetryEventsTotal);
+    expect(yr1.usage.telemetryEventsTotal).toBeLessThan(yr1.usage.telemetryEvents30d);
+    // Retained anonymous rollups still grow with archiveMonths, but stay far below unpruned raw size
+    expect(yr5.usage.analyticsDbEstimatedBytes).toBeGreaterThan(yr1.usage.analyticsDbEstimatedBytes);
+    const unprunedRawBytes = yr5.usage.telemetryEvents30d * 60 * 320;
+    expect(yr5.usage.analyticsDbEstimatedBytes).toBeLessThan(unprunedRawBytes * 0.5);
+  });
+
   it('computes KV edge cache overages when exceeding free allowances', () => {
     const gb = 1024 * 1024 * 1024;
     const report = buildAdminCostsReport({

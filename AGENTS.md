@@ -20,7 +20,7 @@ Instructions and architectural conventions for AI coding agents working in this 
   - **Important route-mounting order in `src/worker/index.ts`:** `api.route('/auth', ...)`, `api.route('/fever', ...)`, and `api.route('/greader', ...)` / `api.route('/greader.php', ...)` MUST stay mounted **before** `api.route('/', feedRoutes)` and `api.route('/', rulesAndTagsRoutes)`, because those root-mounted routers register `use('*', requireAuth)` which would otherwise intercept cookie-less routes like `/api/fever` and `/api/greader`.
 - **Cloudflare Storage Architecture (`wrangler.jsonc`, with matching `-staging` resources under `env.staging`)**:
   1. `DB` (`wellspring-core`, `migrations/0001_initial.sql`): Core reader data — `users`, `sessions`, `user_daily_usage`, `folders`, `feeds`, `subscriptions`, `articles` (metadata + `has_content`, `has_full_content`, `content_bytes`), `articles_fts` (FTS5 virtual table + sync triggers), `user_articles`, `tags`, `article_tags`, `rules`, `saved_searches`.
-  2. `ANALYTICS_DB` (`wellspring-analytics`, `migrations-analytics/0001_initial.sql`): Isolated engagement telemetry — `telemetry_events`, `article_engagement_daily`, `article_user_engagement`, `feed_engagement_daily`. Powers Popular Articles, Suggested Sites, and `/admin` Telemetry & Costs tabs.
+  2. `ANALYTICS_DB` (`wellspring-analytics`, `migrations-analytics/0001_initial.sql`): Isolated engagement telemetry — `telemetry_events`, `article_engagement_daily`, `article_reader_engagement`, `feed_engagement_daily`. Powers Popular Articles, Suggested Sites, and `/admin` Telemetry & Costs tabs. **No table in this database may store a `user_id`** — see Reader-Key Anonymization below.
   3. `OPS_DB` (`wellspring-ops`, `migrations-ops/0001_initial.sql`): Isolated admin & operations state — `admin_audit_logs`, `admin_audit_notes`, `app_config`, `support_tickets`, `support_messages`.
   4. `CONTENT_BUCKET` (R2 `wellspring-content`, `src/worker/content-store.ts`): Gzipped permanent archive of heavy article HTML (`articles/{articleId}.json.gz`), fronted by free edge `caches.default` and lazy-loaded on open for List/Card/Magazine views.
   5. `CACHE_KV` (KV `wellspring-cache`, `src/worker/cache.ts`): Read-heavy TTL caches for favicons (`favicon:{feedId}`), `config:app`, Dashboard Popular Articles, and Public Profiles (`/u/:handle`).
@@ -40,6 +40,38 @@ Read the relevant doc before changing core subsystems (and update it if you inte
   - `subscriptions.marked_all_read_at` is an O(1) watermark timestamp used by `EFFECTIVE_IS_READ_SQL` in `src/worker/routes/articles.ts`. Any code inserting into `user_articles` (e.g. starring, read-later) MUST preserve effective read state relative to `marked_all_read_at`.
   - Read articles **30+ days old** cannot be marked unread (`MARK_UNREAD_MAX_AGE_MS` in `src/shared/types.ts`), except via immediate `POST /api/articles/undo-mark-all-read`.
 - **No automatic article or orphan-feed pruning:** Do NOT add background jobs that delete old articles or feeds. Archive retention is enforced by read-window queries (`getArchiveCutoffMs`), not destructive deletion.
+
+## Reader-Key Anonymization (Analytics Privacy)
+
+Wellspring never stores a durable link between an account and what that account read. This is a
+hard invariant, not a preference, and it is enforced by `tests/telemetry-privacy.test.ts`.
+
+- **No `user_id` in `ANALYTICS_DB`.** Engagement rows are keyed by `reader_key = HMAC-SHA256(period_salt, user_id)`
+  plus the `period` that salt belongs to (`src/worker/reader-key.ts`). Salts are random per period,
+  live only in `CACHE_KV`, and are never archived — once a period's salt expires its rows are
+  permanently unlinkable to any account.
+- **Period length is one week** (`READER_PERIOD_MS`), chosen to match the `24h`/`7d`/`30d` popularity
+  windows: distinct-reader counts are exact for `24h` and `7d`, and may count a returning reader once
+  per week across `30d`.
+- **No fallback to raw identifiers.** If no salt is obtainable (KV unavailable), the telemetry batch is
+  dropped rather than written with a `user_id`.
+- **Raw events are short-lived.** `telemetry_events` is pruned to `TELEMETRY_RAW_RETENTION_DAYS` (7) by
+  `pruneRawTelemetry` in cron. The anonymous rollups are retained — they are what the product actually
+  reads. This prune is permitted; the "no automatic pruning" rule below is scoped to articles and
+  orphan feeds in `wellspring-core`, not telemetry.
+- **k-anonymity floors** (`src/shared/telemetry.ts`) gate every community surface:
+  `MIN_POPULAR_UNIQUE_READERS`, `MIN_SUGGESTION_SUBSCRIBERS`, `MIN_SUGGESTION_OVERLAP_READERS`. Below a
+  floor the item is withheld entirely, and suggestion `reason` strings must never name a sub-threshold
+  count. On a small instance this intentionally leaves Popular Articles sparse and falls back to
+  `CURATED_DIRECTORY` — an empty shelf is the correct output when there is not yet enough traffic to
+  anonymize.
+- **Per-reader scroll depth is not stored.** `scroll_depth` survives only on the short-lived raw event row.
+- **Erasure.** Account deletion calls `purgeReaderAnalytics`, which deletes rows for periods whose salt
+  is still live. Rows from expired periods are already anonymous and are intentionally retained as
+  aggregate counts; the privacy policy says so explicitly.
+
+Do NOT add a per-user reading profile, a `user_id` column in `ANALYTICS_DB`, or a tier-gated privacy
+setting (tracking-for-free-users / opt-out-for-paid). Privacy here is not a plan entitlement.
 
 ## Plans & Pricing
 

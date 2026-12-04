@@ -1,3 +1,5 @@
+import { TELEMETRY_RAW_RETENTION_DAYS } from './telemetry';
+
 export const CLOUDFLARE_RATES = {
   workersPaidBaseMonthly: 5.0,
   domainMonthly: 10.5 / 12, // ~$10.50/yr Cloudflare Registrar .com
@@ -413,7 +415,7 @@ export function buildAdminCostsReport(
       unit: 'GB',
       pct: Math.round(analyticsCapPct * 10) / 10,
       severity: quotaSeverity(analyticsCapPct),
-      note: `${usage.telemetryEventsTotal.toLocaleString()} raw telemetry events stored`,
+      note: `${usage.telemetryEventsTotal.toLocaleString()} raw events (${TELEMETRY_RAW_RETENTION_DAYS}d window) + anonymous rollups`,
     },
     {
       id: 'd1_writes',
@@ -520,10 +522,23 @@ export function simulateScaleEconomics(input: ScaleSimulationInput): AdminCostsR
   const r2ContentEstimatedBytes = totalArticles * avgArticleR2Bytes;
   const opsDbEstimatedBytes = Math.max(128 * 1024, Math.round(archiveMonths * 60 * 1024));
 
-  // Telemetry: ~180 events/user/month (opens, dwell flushes, clicks, stars)
+  // Telemetry: ~180 events/user/month (opens, dwell flushes, clicks, stars).
+  // Raw telemetry_events are pruned after TELEMETRY_RAW_RETENTION_DAYS (7d), while
+  // anonymous rollup tables (article_engagement_daily, article_reader_engagement,
+  // feed_engagement_daily) are retained across archiveMonths.
   const telemetryEvents30d = totalUsers * 180;
-  const telemetryEventsTotal = telemetryEvents30d * archiveMonths;
-  const analyticsDbEstimatedBytes = telemetryEventsTotal * 320;
+  const telemetryEventsTotal = Math.round(
+    telemetryEvents30d * (TELEMETRY_RAW_RETENTION_DAYS / 30)
+  );
+  const estArticleDailyRows = Math.min(articlesLast30d, totalUsers * 35) * archiveMonths;
+  const estReaderEngagementRows = totalUsers * 55 * archiveMonths;
+  const estFeedDailyRows = Math.min(uniqueFeeds * 15, totalUsers * 18) * archiveMonths;
+  const analyticsDbEstimatedBytes = Math.round(
+    telemetryEventsTotal * 260 +
+      estArticleDailyRows * 180 +
+      estReaderEngagementRows * 180 +
+      estFeedDailyRows * 160
+  );
 
   // R2 ops: 1 Class A write per new article + occasional full-text extraction; Class B reads on edge cache misses
   const estR2ClassAOps30d = articlesLast30d + Math.round(totalUsers * 8);

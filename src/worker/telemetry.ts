@@ -1,4 +1,12 @@
-import type { PopularWindow, TelemetryEventInput, TelemetryEventType, TelemetrySurface } from '../shared/telemetry';
+import {
+  MIN_POPULAR_UNIQUE_READERS,
+  MIN_SUGGESTION_OVERLAP_READERS,
+  MIN_SUGGESTION_SUBSCRIBERS,
+  type PopularWindow,
+  type TelemetryEventInput,
+  type TelemetryEventType,
+  type TelemetrySurface,
+} from '../shared/telemetry';
 
 export const VALID_TELEMETRY_EVENTS = new Set<TelemetryEventType>([
   'article_open',
@@ -191,21 +199,19 @@ export function computeFeedSuggestionScore(input: FeedSuggestionInput): {
     stars * 2.5 +
     Math.log1p(Math.min(readSec, 36000) / 30) * 2.0;
 
+  // Reasons must never name a reader count or engagement metric small enough to
+  // point at individuals, so each branch is gated on the same floors the routes enforce.
   let reason = 'Recommended feed';
-  if (overlap >= 2) {
+  if (overlap >= MIN_SUGGESTION_OVERLAP_READERS) {
     reason = `Followed by ${overlap} readers with similar feeds`;
-  } else if (overlap === 1) {
-    reason = 'Followed by readers with similar feeds';
-  } else if (avgReadSec >= 60 && opens >= 3) {
+  } else if (recentReaders >= MIN_POPULAR_UNIQUE_READERS && avgReadSec >= 60 && opens >= 3) {
     const mins = Math.floor(avgReadSec / 60);
     const rem = avgReadSec % 60;
     reason = `High engagement · avg ${mins}m ${rem}s read`;
-  } else if (recentReaders >= 2 || opens >= 5) {
+  } else if (recentReaders >= MIN_POPULAR_UNIQUE_READERS) {
     reason = 'Trending across Wellspring';
-  } else if (subscribers >= 2) {
+  } else if (subscribers >= MIN_SUGGESTION_SUBSCRIBERS) {
     reason = `Followed by ${subscribers} readers`;
-  } else if (subscribers === 1) {
-    reason = 'Active feed in Wellspring';
   }
 
   return {

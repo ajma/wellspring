@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getReaderPeriod } from '../src/worker/reader-key';
 import { hashPassword, sha256Hex } from '../src/worker/auth';
 import { authRoutes } from '../src/worker/routes/auth';
 import { adminRoutes } from '../src/worker/routes/admin';
@@ -68,7 +69,7 @@ function createAuthHarness(opts?: {
   const users = new Map<string, MockUser>();
   const sessions = new Map<string, MockSession>();
   const resetTokens = new Map<string, MockResetToken>();
-  const deletedAnalyticsUserIds: string[] = [];
+  const analyticsDeletes: Array<{ sql: string; args: unknown[] }> = [];
   const sentEmails: Array<Parameters<EmailSendBinding['send']>[0]> = [];
   const { kv, store: kvStore } = createMockKv();
 
@@ -131,8 +132,8 @@ function createAuthHarness(opts?: {
       },
       async run() {
         if (dbKind === 'analytics') {
-          if (sql.includes('DELETE FROM telemetry_events WHERE user_id = ?')) {
-            deletedAnalyticsUserIds.push(String(binds[0]));
+          if (sql.trim().startsWith('DELETE')) {
+            analyticsDeletes.push({ sql, args: [...binds] });
           }
           return { success: true, meta: { changes: 1 } };
         }
@@ -333,7 +334,7 @@ function createAuthHarness(opts?: {
     return rawToken;
   }
 
-  return { env, users, sessions, resetTokens, sentEmails, deletedAnalyticsUserIds, kvStore, seedUser, seedSession };
+  return { env, users, sessions, resetTokens, sentEmails, analyticsDeletes, kvStore, seedUser, seedSession };
 }
 
 describe('Turnstile verification & rate limiting', () => {
@@ -540,6 +541,8 @@ describe('Auth signup gate, password reset, account deletion, and last login tra
     });
     await h.seedSession('del-session', 'u-del');
     h.kvStore.set('profile:deleteme', JSON.stringify({ handle: 'deleteme' }));
+    // A live reader salt means this account's analytics rows are still resolvable
+    h.kvStore.set(`telemetry:readersalt:${getReaderPeriod()}`, 'a'.repeat(64));
 
     // Wrong confirmation text -> 400
     const badConfirm = await authRoutes.request(
@@ -588,8 +591,19 @@ describe('Auth signup gate, password reset, account deletion, and last login tra
     );
     expect(okRes.status).toBe(200);
     expect(h.users.has('u-del')).toBe(false);
-    expect(h.deletedAnalyticsUserIds).toContain('u-del');
     expect(h.kvStore.has('profile:deleteme')).toBe(false);
+
+    // Erasure is scoped by the anonymous reader key, and the raw account id is
+    // never sent to the analytics database at all.
+    expect(h.analyticsDeletes.length).toBeGreaterThan(0);
+    const deletedTables = h.analyticsDeletes.map((d) => d.sql);
+    expect(deletedTables.some((sql) => sql.includes('telemetry_events'))).toBe(true);
+    expect(deletedTables.some((sql) => sql.includes('article_reader_engagement'))).toBe(true);
+    for (const del of h.analyticsDeletes) {
+      expect(del.sql).toContain('reader_key = ?');
+      expect(del.sql).not.toContain('user_id');
+      expect(del.args).not.toContain('u-del');
+    }
   });
 
   it('updates last_login_at on login and exposes lastLoginAt in GET /api/admin/users', async () => {

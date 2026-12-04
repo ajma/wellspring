@@ -11,7 +11,8 @@ import { faviconRoutes } from './routes/favicon';
 import { profileRoutes } from './routes/profile';
 import { discoverRoutes, telemetryRoutes } from './routes/telemetry';
 import { newsletterRoutes } from './routes/newsletters';
-import { refreshStaleFeedsForCron, runCronMaintenance } from './feeds-service';
+import { pruneRawTelemetry, refreshStaleFeedsForCron, runCronMaintenance } from './feeds-service';
+import { preseedNextReaderSalt } from './reader-key';
 import { routeInboundEmail } from './newsletters';
 import type { InboundEmailLike } from './support';
 
@@ -64,10 +65,13 @@ export default {
     return app.fetch(request, env, ctx);
   },
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    const now = Date.now();
     ctx.waitUntil(
       Promise.all([
         refreshStaleFeedsForCron(env.DB, 25, env.CONTENT_BUCKET),
         runCronMaintenance(env.DB),
+        pruneRawTelemetry(env.ANALYTICS_DB, now),
+        preseedNextReaderSalt(env.CACHE_KV),
       ])
     );
   },

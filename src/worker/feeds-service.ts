@@ -3,6 +3,7 @@ import { putArticleBody } from './content-store';
 import { discoverFeedUrlsFromHtml, parseFeedContent, type ParsedFeed } from './rss';
 import { applyRulesForFeedSubscribers } from './rules';
 import { PLAN_LIMITS, getUtcDateKey } from '../shared/types';
+import { TELEMETRY_RAW_RETENTION_DAYS } from '../shared/telemetry';
 
 export const DORMANT_USER_THRESHOLD_MS = 7 * 24 * 60 * 60 * 1000; // 7 days without activity
 export const DORMANT_FEED_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24h for feeds with only dormant subscribers
@@ -805,4 +806,30 @@ export async function runCronMaintenance(db: D1Database): Promise<void> {
     // Prune stale daily extraction usage counters older than 7 days
     db.prepare('DELETE FROM user_daily_usage WHERE usage_date < ?').bind(usageRetentionDate),
   ]);
+}
+
+/**
+ * Prunes the raw per-event telemetry log past TELEMETRY_RAW_RETENTION_DAYS.
+ *
+ * Anonymous rollups (article_engagement_daily, feed_engagement_daily,
+ * article_reader_engagement) are retained — they carry no account identifier and
+ * are what Popular Articles and Suggested Sites actually read. Keeping the raw
+ * event stream short-lived bounds both the privacy exposure and the D1 per-database
+ * storage cap. Returns the number of rows deleted.
+ */
+export async function pruneRawTelemetry(
+  analyticsDb: D1Database | undefined,
+  now = Date.now()
+): Promise<number> {
+  if (!analyticsDb) return 0;
+  const cutoff = now - TELEMETRY_RAW_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  try {
+    const res = await analyticsDb
+      .prepare('DELETE FROM telemetry_events WHERE created_at < ?')
+      .bind(cutoff)
+      .run();
+    return res.meta?.changes ?? 0;
+  } catch {
+    return 0;
+  }
 }

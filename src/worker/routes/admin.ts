@@ -33,7 +33,7 @@ import {
   validateConfigValue,
   type AdminConfigItem,
 } from '../../shared/config';
-import type { AdminTelemetryOverview } from '../../shared/telemetry';
+import { TELEMETRY_RAW_RETENTION_DAYS, type AdminTelemetryOverview } from '../../shared/telemetry';
 import { buildAdminCostsReport } from '../../shared/costs';
 import { computeArticlePopularityScore, getUtcDayString } from '../telemetry';
 import { CACHE_KEYS, kvDelete } from '../cache';
@@ -1085,7 +1085,7 @@ adminRoutes.get('/telemetry', async (c) => {
          COUNT(*) AS events_total,
          SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS events_24h,
          SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS events_7d,
-         COUNT(DISTINCT CASE WHEN created_at >= ? THEN user_id ELSE NULL END) AS active_readers_7d,
+         COUNT(DISTINCT CASE WHEN created_at >= ? THEN reader_key ELSE NULL END) AS active_readers_7d,
          SUM(CASE WHEN created_at >= ? AND event_type = 'article_read_time' THEN duration_ms ELSE 0 END) AS total_read_ms_7d,
          SUM(CASE WHEN created_at >= ? AND event_type = 'outbound_click' THEN 1 ELSE 0 END) AS outbound_clicks_7d,
          SUM(CASE WHEN created_at >= ? AND event_type = 'article_open' THEN 1 ELSE 0 END) AS opens_7d
@@ -1158,8 +1158,8 @@ adminRoutes.get('/telemetry', async (c) => {
     const ids = artRows.map((r) => r.article_id);
     const ph = ids.map(() => '?').join(',');
     const res = await c.env.ANALYTICS_DB.prepare(
-      `SELECT article_id, COUNT(DISTINCT user_id) AS cnt
-       FROM article_user_engagement
+      `SELECT article_id, COUNT(DISTINCT reader_key) AS cnt
+       FROM article_reader_engagement
        WHERE article_id IN (${ph}) AND last_seen_at >= ?
        GROUP BY article_id`
     )
@@ -1173,8 +1173,8 @@ adminRoutes.get('/telemetry', async (c) => {
     const ids = feedRows.map((r) => r.feed_id);
     const ph = ids.map(() => '?').join(',');
     const res = await c.env.ANALYTICS_DB.prepare(
-      `SELECT feed_id, COUNT(DISTINCT user_id) AS cnt
-       FROM article_user_engagement
+      `SELECT feed_id, COUNT(DISTINCT reader_key) AS cnt
+       FROM article_reader_engagement
        WHERE feed_id IN (${ph}) AND last_seen_at >= ?
        GROUP BY feed_id`
     )
@@ -1299,6 +1299,8 @@ adminRoutes.get('/telemetry', async (c) => {
 adminRoutes.get('/costs', async (c) => {
   const now = Date.now();
   const cutoff30d = now - 30 * 86_400_000;
+  const cutoffRawWindow = now - TELEMETRY_RAW_RETENTION_DAYS * 86_400_000;
+  const day30 = getUtcDayString(cutoff30d);
 
   const [usersRes, mainStatsRow, subRowStats, analyticsStatsRow, opsStatsRow] = await Promise.all([
     c.env.DB.prepare('SELECT plan, plan_status, plan_expires_at, discount_percent FROM users').all<{
@@ -1345,15 +1347,20 @@ adminRoutes.get('/costs', async (c) => {
       ? c.env.ANALYTICS_DB.prepare(
           `SELECT
              (SELECT COUNT(*) FROM telemetry_events) AS events_total,
-             (SELECT COUNT(*) FROM telemetry_events WHERE created_at >= ?) AS events_30d,
+             (SELECT COUNT(*) FROM telemetry_events WHERE created_at >= ?) AS events_raw_window,
+             (SELECT COALESCE(SUM(opens + outbound_clicks + stars + read_laters + subscribes + read_sessions), 0)
+              FROM feed_engagement_daily WHERE day >= ?) +
+             (SELECT COALESCE(SUM(extractions), 0)
+              FROM article_engagement_daily WHERE day >= ?) AS rollup_events_30d,
              (SELECT COUNT(*) FROM article_engagement_daily) AS aed_rows,
-             (SELECT COUNT(*) FROM article_user_engagement) AS aue_rows,
+             (SELECT COUNT(*) FROM article_reader_engagement) AS aue_rows,
              (SELECT COUNT(*) FROM feed_engagement_daily) AS fed_rows`
         )
-          .bind(cutoff30d)
+          .bind(cutoffRawWindow, day30, day30)
           .first<{
             events_total: number;
-            events_30d: number;
+            events_raw_window: number;
+            rollup_events_30d: number;
             aed_rows: number;
             aue_rows: number;
             fed_rows: number;
@@ -1427,7 +1434,15 @@ adminRoutes.get('/costs', async (c) => {
     totalArticles > 0 ? Math.round(r2ContentEstimatedBytes / totalArticles) : 2_000;
 
   const telemetryEventsTotal = Number(analyticsStatsRow?.events_total || 0);
-  const telemetryEvents30d = Number(analyticsStatsRow?.events_30d || 0);
+  // Raw telemetry_events are pruned after TELEMETRY_RAW_RETENTION_DAYS (7d), so use
+  // retained 30d daily rollups or the scaled recent raw-event run rate, whichever is higher.
+  const telemetryEventsRawProjected30d = Math.round(
+    Number(analyticsStatsRow?.events_raw_window || 0) * (30 / TELEMETRY_RAW_RETENTION_DAYS)
+  );
+  const telemetryEvents30d = Math.max(
+    Number(analyticsStatsRow?.rollup_events_30d || 0),
+    telemetryEventsRawProjected30d
+  );
   const analyticsDbEstimatedBytes = Math.round(
     telemetryEventsTotal * 260 +
       Number(analyticsStatsRow?.aed_rows || 0) * 180 +

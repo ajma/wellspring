@@ -138,9 +138,9 @@ describe('Telemetry sanitization & scoring', () => {
 
   it('scores feed suggestions using collaborative overlap and engagement with clear reasons', () => {
     const overlapFeed = computeFeedSuggestionScore({
-      subscriberCount: 4,
+      subscriberCount: 6,
       overlapReaders: 3,
-      recentReaders: 4,
+      recentReaders: 5,
       opens30d: 30,
       outboundClicks30d: 10,
       stars30d: 5,
@@ -158,7 +158,24 @@ describe('Telemetry sanitization & scoring', () => {
 
     expect(overlapFeed.score).toBeGreaterThan(coldFeed.score);
     expect(overlapFeed.avgReadSec).toBe(120);
-    expect(overlapFeed.reason).toBe('Followed by 3 readers with similar feeds');
-    expect(coldFeed.reason).toBe('Active feed in Wellspring');
+    // Overlap of 3 is below MIN_SUGGESTION_OVERLAP_READERS, so the reason must not
+    // name the cohort; recentReaders meets MIN_POPULAR_UNIQUE_READERS so engagement reason applies.
+    expect(overlapFeed.reason).not.toContain('similar feeds');
+    expect(overlapFeed.reason).toBe('High engagement · avg 2m 0s read');
+    // A feed with a single subscriber must not be described by that count at all
+    expect(coldFeed.reason).toBe('Recommended feed');
+    expect(coldFeed.reason).not.toMatch(/\d/);
+
+    // At the floor, the cohort is large enough to name
+    const atFloor = computeFeedSuggestionScore({
+      subscriberCount: 12,
+      overlapReaders: 6,
+      recentReaders: 6,
+      opens30d: 30,
+      outboundClicks30d: 10,
+      stars30d: 5,
+      totalReadMs30d: 30 * 120_000,
+    });
+    expect(atFloor.reason).toBe('Followed by 6 readers with similar feeds');
   });
 });

@@ -25,6 +25,7 @@ import {
 import { checkFeverApiPermission, getUserPlanUsage, planLimitResponse } from '../plan-guard';
 import { computeFeverApiKey } from '../md5';
 import { CACHE_KEYS, kvDelete } from '../cache';
+import { purgeReaderAnalytics } from '../reader-key';
 import { getAppConfig } from '../config';
 import { sendPasswordResetEmail } from '../email';
 import { enforceRateLimit, getClientIp, verifyTurnstileToken } from '../security';
@@ -972,17 +973,9 @@ authRoutes.delete('/account', requireAuth, async (c) => {
   // Cascade deletes sessions, password_reset_tokens, subscriptions, folders, tags, rules, user_articles, saved_searches
   await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
 
-  // Remove user-identifiable telemetry rows from ANALYTICS_DB (shared feeds/articles stay intact)
-  if (c.env.ANALYTICS_DB) {
-    try {
-      await c.env.ANALYTICS_DB.batch([
-        c.env.ANALYTICS_DB.prepare('DELETE FROM telemetry_events WHERE user_id = ?').bind(user.id),
-        c.env.ANALYTICS_DB.prepare('DELETE FROM article_user_engagement WHERE user_id = ?').bind(user.id),
-      ]);
-    } catch {
-      // Non-fatal if analytics tables are unavailable in minimal test environments
-    }
-  }
+  // Purge analytics rows that are still resolvable to this account. Rows from expired
+  // reader-key periods are already unlinkable and remain only as anonymous counts.
+  await purgeReaderAnalytics(c.env.ANALYTICS_DB, c.env.CACHE_KV, user.id);
 
   if (row.handle) {
     await kvDelete(c.env.CACHE_KV, CACHE_KEYS.publicProfile(row.handle));

@@ -111,3 +111,25 @@ export interface AdminTelemetryOverview {
     totalReadSec: number;
   }>;
 }
+
+/**
+ * Privacy thresholds for community analytics.
+ *
+ * Aggregate engagement is only ever surfaced once enough distinct readers are
+ * behind it that no individual's reading can be inferred from it. On a small
+ * instance these floors intentionally leave Popular Articles sparse and push
+ * Suggested Sites onto the curated directory — an empty shelf is the correct
+ * output when there is not yet enough traffic to anonymize.
+ */
+
+/** Minimum distinct readers before an article may appear in Popular Articles. */
+export const MIN_POPULAR_UNIQUE_READERS = 5;
+
+/** Minimum distinct subscribers before a feed may be surfaced as a community suggestion. */
+export const MIN_SUGGESTION_SUBSCRIBERS = 5;
+
+/** Minimum overlapping co-subscribers before the collaborative signal may be used or named. */
+export const MIN_SUGGESTION_OVERLAP_READERS = 5;
+
+/** Raw per-event telemetry retention. Beyond this only anonymous rollups remain. */
+export const TELEMETRY_RAW_RETENTION_DAYS = 7;

@@ -12,7 +12,15 @@ import {
   sanitizeTelemetryEvent,
   type SanitizedTelemetryEvent,
 } from '../telemetry';
-import type { FeedSuggestion, PopularArticle, TelemetryEventInput } from '../../shared/telemetry';
+import {
+  MIN_POPULAR_UNIQUE_READERS,
+  MIN_SUGGESTION_OVERLAP_READERS,
+  MIN_SUGGESTION_SUBSCRIBERS,
+  type FeedSuggestion,
+  type PopularArticle,
+  type TelemetryEventInput,
+} from '../../shared/telemetry';
+import { resolveCurrentReaderKey } from '../reader-key';
 import { proxyFeedIconUrl } from './favicon';
 
 export const telemetryRoutes = new Hono<AppContext>();
@@ -109,7 +117,7 @@ const CURATED_DIRECTORY: Array<{
 export async function recordTelemetryEvents(
   analyticsDb: D1Database,
   mainDb: D1Database,
-  userId: string,
+  reader: { period: string; readerKey: string },
   rawEvents: unknown[],
   now = Date.now()
 ): Promise<number> {
@@ -178,12 +186,13 @@ export async function recordTelemetryEvents(
       analyticsDb
         .prepare(
           `INSERT INTO telemetry_events
-             (id, user_id, event_type, article_id, feed_id, duration_ms, scroll_depth, surface, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+             (id, reader_key, period, event_type, article_id, feed_id, duration_ms, scroll_depth, surface, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           generateId(),
-          userId,
+          reader.readerKey,
+          reader.period,
           ev.eventType,
           ev.articleId,
           ev.feedId,
@@ -230,28 +239,27 @@ export async function recordTelemetryEvents(
       stmts.push(
         analyticsDb
           .prepare(
-            `INSERT INTO article_user_engagement
-               (article_id, feed_id, user_id, opens, outbound_clicks, stars, read_laters, total_read_ms, max_scroll_depth, first_seen_at, last_seen_at)
+            `INSERT INTO article_reader_engagement
+               (article_id, feed_id, period, reader_key, opens, outbound_clicks, stars, read_laters, total_read_ms, first_seen_at, last_seen_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(article_id, user_id) DO UPDATE SET
+             ON CONFLICT(article_id, period, reader_key) DO UPDATE SET
                opens = opens + excluded.opens,
                outbound_clicks = outbound_clicks + excluded.outbound_clicks,
                stars = stars + excluded.stars,
                read_laters = read_laters + excluded.read_laters,
                total_read_ms = total_read_ms + excluded.total_read_ms,
-               max_scroll_depth = MAX(max_scroll_depth, excluded.max_scroll_depth),
                last_seen_at = MAX(last_seen_at, excluded.last_seen_at)`
           )
           .bind(
             ev.articleId,
             ev.feedId,
-            userId,
+            reader.period,
+            reader.readerKey,
             isOpen,
             isOutbound,
             isStar,
             isReadLater,
             readMs,
-            ev.scrollDepth ?? 0,
             now,
             now
           )
@@ -322,7 +330,14 @@ telemetryRoutes.post('/events', async (c) => {
     return c.json({ ok: true, recorded: 0 });
   }
 
-  const recorded = await recordTelemetryEvents(c.env.ANALYTICS_DB, c.env.DB, user.id, events);
+  // Resolve the anonymous period-scoped reader key. If no salt is obtainable we
+  // drop the batch rather than fall back to storing a raw account identifier.
+  const reader = await resolveCurrentReaderKey(c.env.CACHE_KV, user.id);
+  if (!reader) {
+    return c.json({ ok: false, recorded: 0 });
+  }
+
+  const recorded = await recordTelemetryEvents(c.env.ANALYTICS_DB, c.env.DB, reader, events);
   return c.json({ ok: true, recorded });
 });
 
@@ -402,8 +417,8 @@ discoverRoutes.get('/popular', async (c) => {
 
   // Fetch distinct reader counts per article from ANALYTICS_DB
   const readerRes = await c.env.ANALYTICS_DB.prepare(
-    `SELECT article_id, COUNT(DISTINCT user_id) AS unique_readers
-     FROM article_user_engagement
+    `SELECT article_id, COUNT(DISTINCT reader_key) AS unique_readers
+     FROM article_reader_engagement
      WHERE article_id IN (${placeholders}) AND last_seen_at >= ?
      GROUP BY article_id`
   )
@@ -456,7 +471,11 @@ discoverRoutes.get('/popular', async (c) => {
   for (const row of aggRows) {
     const meta = metaMap.get(row.article_id);
     if (!meta) continue;
-    const uniqueReaders = Math.max(1, uniqueReadersMap.get(row.article_id) ?? 0);
+    const distinctReaders = uniqueReadersMap.get(row.article_id) ?? 0;
+    // k-anonymity floor: below this, "popular" would describe identifiable individuals
+    // rather than a crowd, so the article is withheld entirely.
+    if (distinctReaders < MIN_POPULAR_UNIQUE_READERS) continue;
+    const uniqueReaders = Math.max(1, distinctReaders);
     const totalReadSec = Math.round((row.total_read_ms || 0) / 1000);
     const avgReadSec = Math.round(totalReadSec / uniqueReaders);
     const score = computeArticlePopularityScore({
@@ -565,10 +584,11 @@ discoverRoutes.get('/suggestions', async (c) => {
        AND COALESCE(f.kind, 'rss') = 'rss'
        AND f.id NOT IN (SELECT feed_id FROM subscriptions WHERE user_id = ?)
      GROUP BY f.id
+     HAVING COUNT(DISTINCT s.user_id) >= ?
      ORDER BY overlap_readers DESC, subscriber_count DESC, f.created_at DESC
      LIMIT 80`
   )
-    .bind(user.id, user.id, user.id)
+    .bind(user.id, user.id, user.id, MIN_SUGGESTION_SUBSCRIBERS)
     .all<CandidateFeedRow>();
 
   const candidateRows = candidates ?? [];
@@ -603,8 +623,8 @@ discoverRoutes.get('/suggestions', async (c) => {
           total_read_ms: number;
         }>(),
       c.env.ANALYTICS_DB.prepare(
-        `SELECT feed_id, COUNT(DISTINCT user_id) AS unique_readers
-         FROM article_user_engagement
+        `SELECT feed_id, COUNT(DISTINCT reader_key) AS unique_readers
+         FROM article_reader_engagement
          WHERE last_seen_at >= ? AND feed_id IN (${placeholders})
          GROUP BY feed_id`
       )
@@ -632,9 +652,17 @@ discoverRoutes.get('/suggestions', async (c) => {
 
   for (const row of candidateRows) {
     if (subscribedIds.has(row.id)) continue;
+    // Min-support floor: a feed followed by only a handful of readers would expose
+    // those readers' libraries, so it is not surfaced as a community suggestion.
+    if (row.subscriber_count < MIN_SUGGESTION_SUBSCRIBERS) continue;
     const normUrl = row.feed_url.trim().toLowerCase().replace(/\/+$/, '');
     if (seenUrls.has(normUrl)) continue;
     seenUrls.add(normUrl);
+
+    // The collaborative signal only contributes once the overlap cohort is large
+    // enough that it cannot be attributed to specific readers.
+    const overlapReaders =
+      row.overlap_readers >= MIN_SUGGESTION_OVERLAP_READERS ? row.overlap_readers : 0;
 
     const eng = engagementMap.get(row.id) ?? {
       opens: 0,
@@ -646,7 +674,7 @@ discoverRoutes.get('/suggestions', async (c) => {
 
     const { score, avgReadSec, reason } = computeFeedSuggestionScore({
       subscriberCount: row.subscriber_count,
-      overlapReaders: row.overlap_readers,
+      overlapReaders,
       recentReaders: eng.readers,
       opens30d: eng.opens,
       outboundClicks30d: eng.clicks,
@@ -662,7 +690,7 @@ discoverRoutes.get('/suggestions', async (c) => {
       description: row.description,
       iconUrl: proxyFeedIconUrl(row.id, row.icon_url),
       subscriberCount: row.subscriber_count,
-      overlapReaders: row.overlap_readers,
+      overlapReaders,
       recentReaders: eng.readers,
       avgReadSec,
       opens30d: eng.opens,
