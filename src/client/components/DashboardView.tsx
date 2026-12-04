@@ -107,7 +107,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, []);
 
-  useEffect(() => loadSuggestions(), [loadSuggestions, sidebar.subscriptions.length]);
+  useEffect(() => {
+    void sidebar.subscriptions.length;
+    return loadSuggestions();
+  }, [loadSuggestions, sidebar.subscriptions.length]);
 
   const handleFollow = async (feedUrl: string, feedId: string | null) => {
     if (followingUrls.has(feedUrl) || followedUrls.has(feedUrl)) return;

@@ -3,6 +3,7 @@ import { Star, Bookmark, CheckCircle2, Circle, ExternalLink } from 'lucide-react
 import { canMarkArticleUnread } from '../../../shared/types';
 import type { ArticleViewCommonProps } from './ListView';
 import { formatRelativeTime } from '../../utils/format';
+import { InfiniteScrollSentinel } from '../InfiniteScrollSentinel';
 import { smoothScrollToElement } from '../../utils/scroll';
 
 export const MagazineView: React.FC<ArticleViewCommonProps> = ({
@@ -106,14 +107,14 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
                   </p>
                 )}
 
-                <div
-                  className="mt-2.5 flex items-center gap-1.5 -ml-1.5"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <div className="mt-2.5 flex items-center gap-1.5 -ml-1.5">
                   <button
                     type="button"
                     disabled={article.isRead && !canMarkArticleUnread(article)}
-                    onClick={() => onToggleRead(article)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleRead(article);
+                    }}
                     title={
                       article.isRead && !canMarkArticleUnread(article)
                         ? 'Read articles 30 days or older cannot be marked unread'
@@ -130,7 +131,10 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onToggleStar(article)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleStar(article);
+                    }}
                     title="Star (f)"
                     className="touch-icon-btn p-2 sm:p-1.5 rounded-md text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: article.isStarred ? 'var(--star)' : 'var(--text-muted)' }}
@@ -139,7 +143,10 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onToggleReadLater(article)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleReadLater(article);
+                    }}
                     title="Read later (l)"
                     className="touch-icon-btn p-2 sm:p-1.5 rounded-md text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: article.isReadLater ? 'var(--accent)' : 'var(--text-muted)' }}
@@ -148,7 +155,10 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onOpenOriginal(article)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenOriginal(article);
+                    }}
                     title="Open original (v)"
                     className="touch-icon-btn p-2 sm:p-1.5 rounded-md text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: 'var(--text-muted)' }}
@@ -185,19 +195,11 @@ export const MagazineView: React.FC<ArticleViewCommonProps> = ({
         })}
       </div>
 
-      {hasMore && (
-        <div className="py-5 text-center">
-          <button
-            type="button"
-            onClick={onLoadMore}
-            disabled={loadingMore}
-            className="px-4 py-2 text-xs font-medium rounded-md border hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
-          >
-            {loadingMore ? 'Loading more…' : 'Load more articles'}
-          </button>
-        </div>
-      )}
+      <InfiniteScrollSentinel
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+      />
     </div>
   );
 };

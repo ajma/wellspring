@@ -11,6 +11,7 @@ import {
   ArrowDownToLine,
 } from 'lucide-react';
 import { canMarkArticleUnread, type Article } from '../../shared/types';
+import { isHttpUrl } from '../utils/format';
 
 interface ArticleActionsBarProps {
   article: Article;
@@ -43,9 +44,12 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
     'touch-action-btn inline-flex items-center gap-1.5 px-2.5 sm:px-2 py-2 sm:py-1 rounded-md sm:rounded text-xs font-medium leading-none shrink-0 whitespace-nowrap transition-colors cursor-pointer hover:bg-[var(--bg-hover)]';
   const iconClass = 'w-[18px] h-[18px] sm:w-4 sm:h-4';
   const unreadLocked = article.isRead && !canMarkArticleUnread(article);
+  const hasWebUrl = isHttpUrl(article.url);
 
   return (
     <div
+      data-ui-region="Article Action Bar"
+      data-ui-group="control"
       className="flex items-center gap-1 sm:gap-0.5 text-xs overflow-x-auto no-scrollbar sm:flex-wrap"
       style={{ color: 'var(--text-secondary)' }}
     >
@@ -90,17 +94,19 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         <span>{article.isRead ? (unreadLocked ? 'Read' : 'Keep unread') : 'Mark read'}</span>
       </button>
 
-      <button
-        type="button"
-        onClick={onToggleExtract}
-        disabled={extracting}
-        title={showExtracted ? 'Show RSS summary (w)' : 'Load full text (w)'}
-        className={btnClass}
-        style={{ color: showExtracted ? 'var(--accent)' : 'var(--text-secondary)' }}
-      >
-        <FileText className={iconClass} />
-        <span>{extracting ? 'Loading…' : 'Full text'}</span>
-      </button>
+      {hasWebUrl && (
+        <button
+          type="button"
+          onClick={onToggleExtract}
+          disabled={extracting}
+          title={showExtracted ? 'Show RSS summary (w)' : 'Load full text (w)'}
+          className={btnClass}
+          style={{ color: showExtracted ? 'var(--accent)' : 'var(--text-secondary)' }}
+        >
+          <FileText className={iconClass} />
+          <span>{extracting ? 'Loading…' : 'Full text'}</span>
+        </button>
+      )}
 
       <button
         type="button"
@@ -136,15 +142,17 @@ export const ArticleActionsBar: React.FC<ArticleActionsBarProps> = ({
         </button>
       )}
 
-      <button
-        type="button"
-        onClick={onOpenOriginal}
-        title="Open original page (v)"
-        className={btnClass}
-      >
-        <ExternalLink className={iconClass} />
-        <span className="hidden sm:inline">Original</span>
-      </button>
+      {hasWebUrl && (
+        <button
+          type="button"
+          onClick={onOpenOriginal}
+          title="Open original page (v)"
+          className={btnClass}
+        >
+          <ExternalLink className={iconClass} />
+          <span className="hidden sm:inline">Original</span>
+        </button>
+      )}
     </div>
   );
 };

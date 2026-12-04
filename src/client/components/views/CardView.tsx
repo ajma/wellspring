@@ -4,6 +4,7 @@ import { canMarkArticleUnread } from '../../../shared/types';
 import type { ArticleViewCommonProps } from './ListView';
 import { formatRelativeTime, getDomain } from '../../utils/format';
 import { smoothScrollToElement } from '../../utils/scroll';
+import { InfiniteScrollSentinel } from '../InfiniteScrollSentinel';
 
 export const CardView: React.FC<ArticleViewCommonProps> = ({
   articles,
@@ -137,7 +138,6 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
                 <div
                   className="mt-3 pt-2.5 border-t flex items-center justify-between"
                   style={{ borderColor: 'var(--border)' }}
-                  onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex items-center gap-1 overflow-hidden">
                     {article.tags.slice(0, 2).map((t) => (
@@ -154,7 +154,10 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
                     <button
                       type="button"
                       disabled={article.isRead && !canMarkArticleUnread(article)}
-                      onClick={() => onToggleRead(article)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleRead(article);
+                      }}
                       title={
                         article.isRead && !canMarkArticleUnread(article)
                           ? 'Read articles 30 days or older cannot be marked unread'
@@ -175,7 +178,10 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onToggleReadLater(article)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleReadLater(article);
+                      }}
                       title="Read later (l)"
                       className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                       style={{ color: article.isReadLater ? 'var(--accent)' : 'var(--text-muted)' }}
@@ -184,7 +190,10 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onToggleStar(article)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleStar(article);
+                      }}
                       title="Star (f)"
                       className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                       style={{ color: article.isStarred ? 'var(--star)' : 'var(--text-muted)' }}
@@ -199,19 +208,11 @@ export const CardView: React.FC<ArticleViewCommonProps> = ({
         })}
       </div>
 
-      {hasMore && (
-        <div className="pt-6 text-center">
-          <button
-            type="button"
-            onClick={onLoadMore}
-            disabled={loadingMore}
-            className="px-4 py-2 text-xs font-medium rounded-md border hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
-          >
-            {loadingMore ? 'Loading more…' : 'Load more articles'}
-          </button>
-        </div>
-      )}
+      <InfiniteScrollSentinel
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+      />
     </div>
   );
 };

@@ -3,6 +3,7 @@ import type { ArticleViewCommonProps } from './ListView';
 import { smoothScrollToElement } from '../../utils/scroll';
 import { ArticleActionsBar } from '../ArticleActionsBar';
 import { ArticleBody } from '../ArticleBody';
+import { InfiniteScrollSentinel } from '../InfiniteScrollSentinel';
 
 export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
   articles,
@@ -104,19 +105,11 @@ export const ExpandedView: React.FC<ArticleViewCommonProps> = ({
         );
       })}
 
-      {hasMore && (
-        <div className="py-4 text-center">
-          <button
-            type="button"
-            onClick={onLoadMore}
-            disabled={loadingMore}
-            className="px-4 py-2 text-xs font-medium rounded-md border hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
-            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
-          >
-            {loadingMore ? 'Loading more…' : 'Load more articles'}
-          </button>
-        </div>
-      )}
+      <InfiniteScrollSentinel
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+      />
     </div>
   );
 };

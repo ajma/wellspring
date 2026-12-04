@@ -1,10 +1,11 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Star, Bookmark, CheckCircle2, Circle, ExternalLink } from 'lucide-react';
 import { canMarkArticleUnread, type Article, type FontFamily, type ListDensity } from '../../../shared/types';
 import { formatRelativeTime } from '../../utils/format';
 import { smoothScrollToElement } from '../../utils/scroll';
 import { ArticleActionsBar } from '../ArticleActionsBar';
 import { ArticleBody } from '../ArticleBody';
+import { InfiniteScrollSentinel } from '../InfiniteScrollSentinel';
 
 export interface ArticleViewCommonProps {
   articles: Article[];
@@ -37,25 +38,41 @@ export interface ArticleViewCommonProps {
   onLoadMore: () => void;
 }
 
+const FADE_OUT_MS = 75;
+const RESIZE_DELAY_MS = 65;
+const RESIZE_MS = 160;
+const FADE_IN_DELAY_MS = 60;
+const FADE_IN_MS = 130;
+const RESIZE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
 interface ExpandableArticlePanelProps {
   open: boolean;
   animateClose: boolean;
+  waitForFadeOut: boolean;
+  onResizeFinished?: () => void;
   onCloseFinished: () => void;
   children: React.ReactNode;
 }
 
 /**
- * Zero-re-render, DOM-driven height accordion panel.
+ * Zero-re-render, DOM-driven 3-stage height/fade accordion panel:
+ * 1. Fade out old article content (FADE_OUT_MS)
+ * 2. Smoothly resize container from old height to new height (RESIZE_MS)
+ * 3. Fade in new article content (FADE_IN_MS)
  * Re-renders from marking read, starring, or extracting full text never re-trigger the animation.
  */
 const ExpandableArticlePanel: React.FC<ExpandableArticlePanelProps> = ({
   open,
   animateClose,
+  waitForFadeOut,
+  onResizeFinished,
   onCloseFinished,
   children,
 }) => {
   const outerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
+  const onResizeFinishedRef = useRef(onResizeFinished);
+  onResizeFinishedRef.current = onResizeFinished;
   const onCloseFinishedRef = useRef(onCloseFinished);
   onCloseFinishedRef.current = onCloseFinished;
 
@@ -67,56 +84,84 @@ const ExpandableArticlePanel: React.FC<ExpandableArticlePanelProps> = ({
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const maxAnimH = Math.max(300, Math.round(window.innerHeight * 0.85));
 
-    let fallbackTimer: number | null = null;
-    const cleanupListener = (fn: (e: TransitionEvent) => void) => {
-      outer.removeEventListener('transitionend', fn);
-      if (fallbackTimer !== null) {
-        window.clearTimeout(fallbackTimer);
-        fallbackTimer = null;
+    const timers: number[] = [];
+    let activeListener: ((e: TransitionEvent) => void) | null = null;
+
+    const cleanup = () => {
+      if (activeListener) {
+        outer.removeEventListener('transitionend', activeListener);
+        activeListener = null;
       }
+      for (const t of timers) window.clearTimeout(t);
+      timers.length = 0;
     };
 
     if (open) {
       if (reduced) {
         outer.style.transition = '';
         outer.style.height = 'auto';
-        outer.style.opacity = '1';
         outer.style.overflow = 'visible';
+        inner.style.transition = '';
+        inner.style.opacity = '1';
+        onResizeFinishedRef.current?.();
         return;
       }
 
-      const targetH = Math.min(inner.scrollHeight, maxAnimH);
       outer.style.transition = 'none';
       outer.style.overflow = 'hidden';
       outer.style.height = '0px';
-      outer.style.opacity = '0';
-      // Synchronous reflow so browser commits starting frame
+      inner.style.transition = 'none';
+      inner.style.opacity = '0';
       void outer.getBoundingClientRect();
 
-      outer.style.transition =
-        'height 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 170ms ease-out';
-      outer.style.height = `${targetH}px`;
-      outer.style.opacity = '1';
+      const startResize = () => {
+        const targetH = Math.min(inner.scrollHeight, maxAnimH);
+        outer.style.transition = `height ${RESIZE_MS}ms ${RESIZE_EASING}`;
+        outer.style.height = `${targetH}px`;
 
-      const finishOpen = () => {
-        outer.style.transition = '';
-        outer.style.height = 'auto';
-        outer.style.overflow = 'visible';
+        // Overlap Stage 3: start fading in new content partway through the resize
+        timers.push(
+          window.setTimeout(() => {
+            inner.style.transition = `opacity ${FADE_IN_MS}ms ease-out`;
+            inner.style.opacity = '1';
+            timers.push(
+              window.setTimeout(() => {
+                inner.style.transition = '';
+              }, FADE_IN_MS + 30)
+            );
+          }, FADE_IN_DELAY_MS)
+        );
+
+        let finished = false;
+        const finishResize = () => {
+          if (finished) return;
+          finished = true;
+          if (activeListener) {
+            outer.removeEventListener('transitionend', activeListener);
+            activeListener = null;
+          }
+          outer.style.transition = '';
+          outer.style.height = 'auto';
+          outer.style.overflow = 'visible';
+          onResizeFinishedRef.current?.();
+        };
+
+        activeListener = (e: TransitionEvent) => {
+          if (e.target !== outer || e.propertyName !== 'height') return;
+          finishResize();
+        };
+        outer.addEventListener('transitionend', activeListener);
+        timers.push(window.setTimeout(finishResize, RESIZE_MS + 50));
       };
 
-      const onEnd = (e: TransitionEvent) => {
-        if (e.target !== outer || e.propertyName !== 'height') return;
-        cleanupListener(onEnd);
-        finishOpen();
-      };
+      if (waitForFadeOut) {
+        // Start resizing right as old article content finishes fading out
+        timers.push(window.setTimeout(startResize, RESIZE_DELAY_MS));
+      } else {
+        startResize();
+      }
 
-      outer.addEventListener('transitionend', onEnd);
-      fallbackTimer = window.setTimeout(() => {
-        cleanupListener(onEnd);
-        finishOpen();
-      }, 260);
-
-      return () => cleanupListener(onEnd);
+      return cleanup;
     }
 
     if (animateClose) {
@@ -125,36 +170,48 @@ const ExpandableArticlePanel: React.FC<ExpandableArticlePanelProps> = ({
         return;
       }
 
-      const startH = Math.min(
-        outer.getBoundingClientRect().height || inner.scrollHeight,
-        maxAnimH
+      // Stage 1: fade old content to 0 while keeping container height stable
+      inner.style.transition = `opacity ${FADE_OUT_MS}ms ease-out`;
+      inner.style.opacity = '0';
+
+      // Stage 2: shrink old container height to 0 in lockstep with new container expanding
+      timers.push(
+        window.setTimeout(() => {
+          const startH = Math.min(
+            outer.getBoundingClientRect().height || inner.scrollHeight,
+            maxAnimH
+          );
+          outer.style.transition = 'none';
+          outer.style.overflow = 'hidden';
+          outer.style.height = `${startH}px`;
+          void outer.getBoundingClientRect();
+
+          outer.style.transition = `height ${RESIZE_MS}ms ${RESIZE_EASING}`;
+          outer.style.height = '0px';
+
+          let finished = false;
+          const finishClose = () => {
+            if (finished) return;
+            finished = true;
+            if (activeListener) {
+              outer.removeEventListener('transitionend', activeListener);
+              activeListener = null;
+            }
+            onCloseFinishedRef.current();
+          };
+
+          activeListener = (e: TransitionEvent) => {
+            if (e.target !== outer || e.propertyName !== 'height') return;
+            finishClose();
+          };
+          outer.addEventListener('transitionend', activeListener);
+          timers.push(window.setTimeout(finishClose, RESIZE_MS + 50));
+        }, RESIZE_DELAY_MS)
       );
-      outer.style.transition = 'none';
-      outer.style.overflow = 'hidden';
-      outer.style.height = `${startH}px`;
-      outer.style.opacity = '1';
-      void outer.getBoundingClientRect();
 
-      outer.style.transition =
-        'height 170ms cubic-bezier(0.4, 0, 0.2, 1), opacity 130ms ease-in';
-      outer.style.height = '0px';
-      outer.style.opacity = '0';
-
-      const onEnd = (e: TransitionEvent) => {
-        if (e.target !== outer || e.propertyName !== 'height') return;
-        cleanupListener(onEnd);
-        onCloseFinishedRef.current();
-      };
-
-      outer.addEventListener('transitionend', onEnd);
-      fallbackTimer = window.setTimeout(() => {
-        cleanupListener(onEnd);
-        onCloseFinishedRef.current();
-      }, 210);
-
-      return () => cleanupListener(onEnd);
+      return cleanup;
     }
-  }, [open, animateClose]);
+  }, [open, animateClose, waitForFadeOut]);
 
   return (
     <div ref={outerRef}>
@@ -190,36 +247,28 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
   onLoadMore,
 }) => {
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const articlesRef = useRef(articles);
-  articlesRef.current = articles;
 
   const selectedId = articles[selectedIndex]?.id ?? null;
-  const prevExpandedRef = useRef<string | null>(expandedArticleId);
+  const [prevExpandedId, setPrevExpandedId] = useState<string | null>(expandedArticleId);
   const [closingId, setClosingId] = useState<string | null>(null);
+  const [switchingFromOpen, setSwitchingFromOpen] = useState(false);
 
-  // Only runs when expandedArticleId actually changes (never on read/star/extract updates)
-  useEffect(() => {
-    const prev = prevExpandedRef.current;
-    prevExpandedRef.current = expandedArticleId;
-    if (prev && prev !== expandedArticleId) {
-      if (!expandedArticleId) {
-        setClosingId(prev);
-        return;
-      }
-      const list = articlesRef.current;
-      const prevIdx = list.findIndex((a) => a.id === prev);
-      const nextIdx = list.findIndex((a) => a.id === expandedArticleId);
-      // If the previously expanded article is BELOW the newly opened one, fold it shut smoothly
-      if (prevIdx > nextIdx && nextIdx !== -1) {
-        setClosingId(prev);
-        return;
-      }
+  // Synchronously track the outgoing expanded article during render so it never unmounts for a frame
+  if (expandedArticleId !== prevExpandedId) {
+    setPrevExpandedId(expandedArticleId);
+    if (prevExpandedId) {
+      setClosingId(prevExpandedId);
+      setSwitchingFromOpen(Boolean(expandedArticleId));
+    } else {
+      setClosingId(null);
+      setSwitchingFromOpen(false);
     }
-    setClosingId(null);
-  }, [expandedArticleId]);
+  }
 
   useLayoutEffect(() => {
     if (!selectedId) return;
+    // When switching between two expanded articles, scroll aligns right after the resize stage
+    if (expandedArticleId === selectedId && switchingFromOpen) return;
     const el = rowRefs.current.get(selectedId);
     if (!el) return;
     if (expandedArticleId === selectedId) {
@@ -227,7 +276,7 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
     } else {
       smoothScrollToElement(el, { block: 'nearest', offsetTop: 4, durationMs: 140 });
     }
-  }, [selectedId, expandedArticleId]);
+  }, [selectedId, expandedArticleId, switchingFromOpen]);
 
   const rowHeightClass =
     listDensity === 'ultra' ? 'py-1 text-xs' : listDensity === 'compact' ? 'py-1.5 text-[13px]' : 'py-2.5 text-[13.5px]';
@@ -261,11 +310,12 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                 : 'var(--bg-canvas)',
             }}
           >
-            {/* Compact row (2-line mobile, single-line desktop) */}
-            <div
-              onClick={() => onToggleExpand(idx)}
-              className={`px-3 sm:px-4 cursor-pointer select-none transition-colors duration-150 hover:bg-[var(--bg-hover)] ${rowHeightClass}`}
-            >
+            {/* Compact row (hidden while expanded) */}
+            {!isExpanded && (
+              <div
+                onClick={() => onToggleExpand(idx)}
+                className={`px-3 sm:px-4 cursor-pointer select-none transition-colors duration-150 hover:bg-[var(--bg-hover)] ${rowHeightClass}`}
+              >
               {/* Mobile touch-friendly layout (< sm) */}
               <div className="sm:hidden py-1.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -282,6 +332,10 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                       <img
                         src={article.feedIconUrl}
                         alt=""
+                        width={16}
+                        height={16}
+                        loading="lazy"
+                        decoding="async"
                         className="w-4 h-4 rounded-sm shrink-0 object-cover"
                         onError={(e) => {
                           (e.target as HTMLImageElement).style.display = 'none';
@@ -305,14 +359,14 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                 >
                   {article.title}
                 </div>
-                <div
-                  className="flex items-center gap-1 -ml-2 pt-0.5"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <div className="flex items-center gap-1 -ml-2 pt-0.5">
                   <button
                     type="button"
                     disabled={article.isRead && !canMarkArticleUnread(article)}
-                    onClick={() => onToggleRead(article)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleRead(article);
+                    }}
                     title={
                       article.isRead && !canMarkArticleUnread(article)
                         ? 'Read articles 30 days or older cannot be marked unread'
@@ -331,7 +385,10 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onToggleStar(article)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleStar(article);
+                    }}
                     title="Star (f)"
                     className="touch-icon-btn min-w-10 min-h-10 p-2 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: article.isStarred ? 'var(--star)' : 'var(--text-muted)' }}
@@ -340,7 +397,10 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onToggleReadLater(article)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleReadLater(article);
+                    }}
                     title="Read later (l)"
                     className="touch-icon-btn min-w-10 min-h-10 p-2 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
                     style={{ color: article.isReadLater ? 'var(--accent)' : 'var(--text-muted)' }}
@@ -349,7 +409,10 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onOpenOriginal(article)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenOriginal(article);
+                    }}
                     title="Open original (v)"
                     className="touch-icon-btn min-w-10 min-h-10 p-2 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer ml-auto"
                     style={{ color: 'var(--text-muted)' }}
@@ -424,6 +487,10 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                       <img
                         src={article.feedIconUrl}
                         alt=""
+                        width={14}
+                        height={14}
+                        loading="lazy"
+                        decoding="async"
                         className="w-3.5 h-3.5 rounded-sm shrink-0 object-cover"
                         onError={(e) => {
                           (e.target as HTMLImageElement).style.display = 'none';
@@ -491,43 +558,26 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                 </span>
               </div>
             </div>
+            )}
 
-            {/* Inline expanded article body with smooth DOM-driven height accordion */}
+            {/* Inline expanded article body with 3-stage fade-out → resize → fade-in accordion */}
             {showPanel && (
               <ExpandableArticlePanel
                 open={isExpanded}
                 animateClose={isClosing}
+                waitForFadeOut={isExpanded && switchingFromOpen}
+                onResizeFinished={() => {
+                  if (expandedArticleId === article.id) {
+                    const el = rowRefs.current.get(article.id);
+                    if (el) {
+                      smoothScrollToElement(el, { block: 'start', offsetTop: 0, durationMs: 150 });
+                    }
+                  }
+                }}
                 onCloseFinished={() => setClosingId((curr) => (curr === article.id ? null : curr))}
               >
-                <div
-                  className="border-t"
-                  style={{
-                    borderColor: 'var(--border)',
-                    backgroundColor: 'var(--bg-canvas)',
-                  }}
-                >
-                  <div
-                    className="px-3 sm:px-6 py-1.5 border-b"
-                    style={{
-                      borderColor: 'var(--border)',
-                      backgroundColor: 'var(--bg-chrome)',
-                    }}
-                  >
-                    <ArticleActionsBar
-                      article={article}
-                      showExtracted={showExtracted}
-                      extracting={extracting}
-                      onToggleRead={() => onToggleRead(article)}
-                      onToggleStar={() => onToggleStar(article)}
-                      onToggleReadLater={() => onToggleReadLater(article)}
-                      onToggleExtract={() => onToggleExtract(article)}
-                      onOpenTags={() => onOpenTags(article)}
-                      onOpenOriginal={() => onOpenOriginal(article)}
-                      onMarkAboveRead={() => onMarkAboveRead(idx)}
-                      onMarkBelowRead={() => onMarkBelowRead(idx)}
-                    />
-                  </div>
-                  <div className="w-full px-4 sm:px-6 lg:px-8 pt-3.5 sm:pt-4 pb-5 sm:pb-6">
+                <div style={{ backgroundColor: 'var(--bg-canvas)' }}>
+                  <div className="w-full px-4 sm:px-6 lg:px-8 pt-4 pb-5 sm:pb-6">
                     <ArticleBody
                       article={article}
                       fontSize={fontSize}
@@ -539,6 +589,22 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
                       onToggleAlwaysExtractFeed={() => onToggleFeedAlwaysExtract(article.feedId)}
                       onSelectFeed={onSelectFeed}
                       onOutboundClick={() => onTrackOutboundClick?.(article)}
+                      onCollapse={() => onToggleExpand(idx)}
+                      actionsBar={
+                        <ArticleActionsBar
+                          article={article}
+                          showExtracted={showExtracted}
+                          extracting={extracting}
+                          onToggleRead={() => onToggleRead(article)}
+                          onToggleStar={() => onToggleStar(article)}
+                          onToggleReadLater={() => onToggleReadLater(article)}
+                          onToggleExtract={() => onToggleExtract(article)}
+                          onOpenTags={() => onOpenTags(article)}
+                          onOpenOriginal={() => onOpenOriginal(article)}
+                          onMarkAboveRead={() => onMarkAboveRead(idx)}
+                          onMarkBelowRead={() => onMarkBelowRead(idx)}
+                        />
+                      }
                     />
                   </div>
                 </div>
@@ -548,19 +614,11 @@ export const ListView: React.FC<ArticleViewCommonProps> = ({
         );
       })}
 
-      {hasMore && (
-        <div className="py-5 text-center">
-          <button
-            type="button"
-            onClick={onLoadMore}
-            disabled={loadingMore}
-            className="px-4 py-2 text-xs font-medium rounded-md border hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50"
-            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
-          >
-            {loadingMore ? 'Loading more articles…' : 'Load more articles'}
-          </button>
-        </div>
-      )}
+      <InfiniteScrollSentinel
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+      />
     </div>
   );
 };

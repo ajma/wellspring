@@ -7,7 +7,7 @@ import {
 import type { Folder, SidebarSnapshot, Subscription } from '../src/shared/types';
 
 function makeFolder(id: string, name: string, unreadCount: number, collapsed = false): Folder {
-  return { id, name, sortOrder: 0, collapsed, viewMode: null, unreadCount };
+  return { id, name, icon: null, sortOrder: 0, collapsed, viewMode: null, unreadCount };
 }
 
 function makeSub(

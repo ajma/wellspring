@@ -1,8 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Rss,
   LayoutDashboard,
   Inbox,
+  Mail,
   Star,
   Bookmark,
   Folder as FolderIcon,
@@ -12,17 +14,18 @@ import {
   Tag as TagIcon,
   Sliders,
   Settings,
-  Keyboard,
   LogOut,
   Trash2,
   FolderPlus,
   Search,
-  GripVertical,
   Shield,
   X,
   ArrowDownAZ,
   ArrowDownWideNarrow,
+  Check,
   CheckCheck,
+  Eye,
+  SwatchBook,
 } from 'lucide-react';
 import type {
   FilterMode,
@@ -176,8 +179,9 @@ const UnreadMarkReadBadge: React.FC<{
   label: string;
   compact?: boolean;
   pill?: boolean;
+  active?: boolean;
   onMarkRead: () => void;
-}> = ({ count, label, compact = false, pill = false, onMarkRead }) => {
+}> = ({ count, label, compact = false, pill = false, active = false, onMarkRead }) => {
   if (count <= 0) return null;
   return (
     <button
@@ -190,13 +194,15 @@ const UnreadMarkReadBadge: React.FC<{
       aria-label={`Mark all ${count.toLocaleString()} unread in ${label} as read`}
       className={`group/unread relative inline-flex items-center justify-center shrink-0 h-5 leading-none rounded cursor-pointer transition-colors ${
         pill
-          ? 'min-w-[26px] px-1.5 text-[11px] font-semibold tabular-nums hover:bg-[var(--accent)] hover:text-white'
-          : `min-w-[24px] px-1 ${compact ? 'text-[11px]' : 'text-xs'} font-semibold tabular-nums hover:bg-[var(--accent-subtle)] hover:text-[var(--accent)]`
+          ? 'min-w-[26px] px-1.5 text-[11px] font-semibold tabular-nums hover:opacity-90'
+          : `min-w-[24px] px-1 ${compact ? 'text-[11px]' : 'text-xs'} font-semibold tabular-nums hover:bg-[var(--bg-hover)]`
       }`}
       style={
         pill
-          ? { backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }
-          : { color: 'var(--text-muted)' }
+          ? { backgroundColor: 'var(--shell-notif-bg)', color: 'var(--shell-notif-text)' }
+          : active
+            ? { color: 'var(--shell-sidebar-selected-text)', opacity: 0.9 }
+            : { color: 'var(--text-muted)' }
       }
     >
       <span className="group-hover/unread:opacity-0 group-focus-visible/unread:opacity-0">
@@ -232,9 +238,10 @@ interface SidebarProps {
   onOpenAddFeed: () => void;
   onOpenRules: () => void;
   onOpenPreferences: () => void;
-  onOpenShortcuts: () => void;
+  onOpenFeedSettings?: () => void;
   onOpenPricing: () => void;
   onOpenAdmin: () => void;
+  onOpenDesignSystem?: () => void;
   onLogout: () => void;
   isMobileDrawer?: boolean;
   onCloseMobileDrawer?: () => void;
@@ -261,9 +268,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenAddFeed,
   onOpenRules,
   onOpenPreferences,
-  onOpenShortcuts,
+  onOpenFeedSettings,
   onOpenPricing,
   onOpenAdmin,
+  onOpenDesignSystem,
   onLogout,
   isMobileDrawer = false,
   onCloseMobileDrawer,
@@ -274,6 +282,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [newSearchName, setNewSearchName] = useState('');
   const [newSearchQuery, setNewSearchQuery] = useState('');
   const [dragItem, setDragItem] = useState<DragItem | null>(null);
+  const [feedViewMenuPos, setFeedViewMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const feedViewBtnRef = useRef<HTMLButtonElement | null>(null);
+  const feedViewMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!feedViewMenuPos) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        feedViewMenuRef.current?.contains(target) ||
+        feedViewBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setFeedViewMenuPos(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFeedViewMenuPos(null);
+      }
+    };
+    const handleResize = () => setFeedViewMenuPos(null);
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [feedViewMenuPos]);
+
+  const toggleFeedViewMenu = () => {
+    if (feedViewMenuPos) {
+      setFeedViewMenuPos(null);
+      return;
+    }
+    const rect = feedViewBtnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const popW = 220;
+    const popH = 186;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const minLeft = isMobileDrawer ? 12 : 76;
+    const left = Math.max(minLeft, Math.min(vw - popW - 12, Math.round(rect.right - popW)));
+    const below = Math.round(rect.bottom + 6);
+    const top = below + popH > vh - 12 ? Math.max(12, Math.round(rect.top - popH - 6)) : below;
+    setFeedViewMenuPos({ left, top });
+  };
   const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const hoverExpandTimerRef = useRef<number | null>(null);
   const activeKey = streamKey(activeStream);
@@ -524,7 +583,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const isHighlighted = key === highlightedSidebarKey;
     return {
       backgroundColor: isActive ? 'var(--bg-selected)' : 'transparent',
-      color: isActive ? 'var(--accent)' : 'var(--text-primary)',
+      color: isActive ? 'var(--shell-sidebar-selected-text)' : 'var(--text-primary)',
       outline: isHighlighted ? '2px solid var(--accent)' : 'none',
       outlineOffset: '-2px',
     };
@@ -585,23 +644,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
             ...rowStyle(sKey),
             opacity: isDragging ? 0.4 : 1,
           }}
-          className={`touch-row group w-full px-1.5 ${
-            compact ? 'py-2 md:py-1 text-[13.5px] md:text-[12.5px]' : 'py-2 md:py-1.5 text-[13.5px] md:text-[13px]'
+          className={`touch-row group w-full ${
+            compact
+              ? 'px-1.5 py-2 md:py-1 text-[13.5px] md:text-[12.5px]'
+              : 'px-2.5 py-2 md:py-1.5 text-[13.5px] md:text-[13px]'
           } rounded-md flex items-center justify-between gap-1 transition-colors duration-150 hover:bg-[var(--bg-hover)] cursor-grab active:cursor-grabbing`}
         >
-          <GripVertical
-            className="w-3 h-3 shrink-0 opacity-0 group-hover:opacity-45 transition-opacity"
-            style={{ color: 'var(--text-muted)' }}
-          />
           <button
             type="button"
             onClick={() => onSelectStream({ type: 'feed', id: sub.feedId })}
             className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
           >
-            {sub.iconUrl ? (
+            {sub.kind === 'newsletter' ? (
+              <Mail
+                className="w-4 h-4 shrink-0"
+                style={{ opacity: sub.newsletterPaused ? 0.35 : 0.7 }}
+              />
+            ) : sub.iconUrl ? (
               <img
                 src={sub.iconUrl}
                 alt=""
+                width={16}
+                height={16}
+                loading="lazy"
+                decoding="async"
                 draggable={false}
                 className="w-4 h-4 rounded-sm shrink-0 object-cover"
                 onError={(e) => {
@@ -619,6 +685,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             count={sub.unreadCount}
             label={sub.title}
             compact={compact}
+            active={sKey === activeKey}
             onMarkRead={() => onMarkStreamRead({ type: 'feed', id: sub.feedId }, sub.title)}
           />
         </div>
@@ -629,31 +696,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <aside
-      className={`${
+      data-ui-region={isMobileDrawer ? 'Mobile Drawer' : 'Sidebar'}
+      data-ui-group="shell"
+      className={`shell-sidebar ${
         isMobileDrawer ? 'w-[285px] max-w-[85vw] shadow-2xl drawer-slide-enter' : 'w-64'
       } shrink-0 h-full flex flex-col border-r select-none`}
-      style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+      style={
+        isMobileDrawer
+          ? {
+              backgroundColor: 'var(--shell-frame-bg)',
+              backgroundImage:
+                'linear-gradient(var(--shell-sidebar-overlay-bg), var(--shell-sidebar-overlay-bg)), var(--shell-frame-bg-image)',
+              borderColor: 'var(--border)',
+            }
+          : { backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }
+      }
     >
-      {/* Header */}
+      {/* Header (aligned with main pane TopBar height) */}
       <div
-        className="h-12 px-3.5 flex items-center justify-between border-b shrink-0"
+        data-ui-region="Sidebar Header"
+        data-ui-group="sidebar"
+        className="h-12 px-3.5 flex items-center justify-between gap-2 border-b shrink-0"
         style={{ borderColor: 'var(--border)' }}
       >
         <button
           type="button"
           onClick={() => onSelectStream({ type: 'dashboard' })}
-          className="flex items-center gap-2 cursor-pointer"
+          className="flex items-center gap-2 min-w-0 cursor-pointer"
         >
-          <div
-            className="w-6 h-6 rounded flex items-center justify-center text-white"
-            style={{ backgroundColor: 'var(--accent)' }}
-          >
-            <Rss className="w-3.5 h-3.5" />
-          </div>
-          <span className="font-semibold text-sm tracking-tight">Wellspring</span>
+          {isMobileDrawer && (
+            <div
+              className="w-6 h-6 rounded flex items-center justify-center text-white shrink-0"
+              style={{ backgroundColor: '#2563eb' }}
+            >
+              <Rss className="w-3.5 h-3.5" />
+            </div>
+          )}
+          <span className="font-semibold text-[15px] tracking-tight truncate">Wellspring</span>
+          {!isMobileDrawer && user.plan !== 'free' && (
+            <span
+              className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide shrink-0"
+              style={{
+                backgroundColor: 'var(--accent-subtle)',
+                color: 'var(--accent)',
+              }}
+            >
+              {user.plan}
+            </span>
+          )}
         </button>
 
-        {isMobileDrawer && onCloseMobileDrawer && (
+        {isMobileDrawer && onCloseMobileDrawer ? (
           <button
             type="button"
             onClick={onCloseMobileDrawer}
@@ -663,24 +756,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
+        ) : (
+          <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenAddFeed}
+              title="Add feed or import OPML (a)"
+              aria-label="Add feed"
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddingFolder((v) => !v)}
+              title="New folder"
+              aria-label="New folder"
+              className="p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <FolderPlus className="w-4 h-4" />
+            </button>
+          </div>
         )}
       </div>
 
       {/* Scrollable tree */}
       <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-4">
-        {/* Core sections */}
+        {/* Core sections: full set on mobile drawer; streamlined All Articles on desktop (Home/Starred/Later live in NavRail) */}
         <div className="space-y-0.5">
-          <button
-            type="button"
-            onClick={() => onSelectStream({ type: 'dashboard' })}
-            style={rowStyle('dashboard')}
-            className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <span className="flex items-center gap-2">
-              <LayoutDashboard className="w-[18px] h-[18px] md:w-4 md:h-4 opacity-75" />
-              Dashboard
-            </span>
-          </button>
+          {isMobileDrawer && (
+            <button
+              type="button"
+              onClick={() => onSelectStream({ type: 'dashboard' })}
+              style={rowStyle('dashboard')}
+              className="touch-row w-full px-2.5 py-2 rounded-md flex items-center justify-between text-[13.5px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <LayoutDashboard className="w-[18px] h-[18px] opacity-75" />
+                Dashboard
+              </span>
+            </button>
+          )}
 
           <div
             style={rowStyle('all')}
@@ -691,49 +809,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => onSelectStream({ type: 'all' })}
               className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
             >
-              <Inbox className="w-[18px] h-[18px] md:w-4 md:h-4 opacity-75 shrink-0" />
+              <Inbox className="w-[18px] h-[18px] md:w-4 md:h-4 opacity-80 shrink-0" />
               <span className="truncate">All Articles</span>
             </button>
             <UnreadMarkReadBadge
               count={sidebar.counts.allUnread}
               label="All Articles"
+              active={activeKey === 'all'}
               onMarkRead={() => onMarkStreamRead({ type: 'all' }, 'All Articles')}
             />
           </div>
 
-          <button
-            type="button"
-            onClick={() => onSelectStream({ type: 'starred' })}
-            style={rowStyle('starred')}
-            className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <span className="flex items-center gap-2">
-              <Star className="w-[18px] h-[18px] md:w-4 md:h-4" style={{ color: 'var(--star)' }} />
-              Starred
-            </span>
-            {sidebar.counts.starred > 0 && (
-              <span className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                {sidebar.counts.starred}
-              </span>
-            )}
-          </button>
+          {isMobileDrawer && (
+            <>
+              <button
+                type="button"
+                onClick={() => onSelectStream({ type: 'starred' })}
+                style={rowStyle('starred')}
+                className="touch-row w-full px-2.5 py-2 rounded-md flex items-center justify-between text-[13.5px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Star className="w-[18px] h-[18px]" style={{ color: 'var(--star)' }} />
+                  Starred
+                </span>
+                {sidebar.counts.starred > 0 && (
+                  <span className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {sidebar.counts.starred}
+                  </span>
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onSelectStream({ type: 'read_later' })}
-            style={rowStyle('read_later')}
-            className="touch-row w-full px-2.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <span className="flex items-center gap-2">
-              <Bookmark className="w-[18px] h-[18px] md:w-4 md:h-4" style={{ color: 'var(--accent)' }} />
-              Read Later
-            </span>
-            {sidebar.counts.readLater > 0 && (
-              <span className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                {sidebar.counts.readLater}
-              </span>
-            )}
-          </button>
+              <button
+                type="button"
+                onClick={() => onSelectStream({ type: 'read_later' })}
+                style={rowStyle('read_later')}
+                className="touch-row w-full px-2.5 py-2 rounded-md flex items-center justify-between text-[13.5px] font-medium hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Bookmark className="w-[18px] h-[18px]" style={{ color: 'var(--accent)' }} />
+                  Read Later
+                </span>
+                {sidebar.counts.readLater > 0 && (
+                  <span className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {sidebar.counts.readLater}
+                  </span>
+                )}
+              </button>
+            </>
+          )}
         </div>
 
         {/* Feeds & Folders */}
@@ -743,93 +866,71 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
                 Feeds
               </span>
-              <UnreadMarkReadBadge
-                count={sidebar.counts.allUnread}
-                label="All Articles"
-                pill
-                onMarkRead={() => onMarkStreamRead({ type: 'all' }, 'All Articles')}
-              />
+              {isMobileDrawer && (
+                <UnreadMarkReadBadge
+                  count={sidebar.counts.allUnread}
+                  label="All Articles"
+                  pill
+                  onMarkRead={() => onMarkStreamRead({ type: 'all' }, 'All Articles')}
+                />
+              )}
             </div>
 
             <div className="flex items-center gap-0.5 shrink-0">
+              {isMobileDrawer && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenAddFeed}
+                    title="Add feed or import OPML (a)"
+                    aria-label="Add feed"
+                    className="touch-icon-btn p-2 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    <Plus className="w-[18px] h-[18px]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddingFolder((v) => !v)}
+                    title="New folder"
+                    aria-label="New folder"
+                    className="touch-icon-btn p-2 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <FolderPlus className="w-[18px] h-[18px]" />
+                  </button>
+                </>
+              )}
               <button
+                ref={feedViewBtnRef}
                 type="button"
-                onClick={onOpenAddFeed}
-                title="Add feed or import OPML (a)"
-                aria-label="Add feed"
-                className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
-                style={{ color: 'var(--accent)' }}
+                onClick={toggleFeedViewMenu}
+                title="View & sort feeds"
+                aria-label="View and sort feeds"
+                aria-expanded={Boolean(feedViewMenuPos)}
+                aria-haspopup="menu"
+                className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: feedViewMenuPos ? 'var(--bg-hover)' : 'transparent',
+                  color: feedViewMenuPos ? 'var(--text-primary)' : 'var(--text-muted)',
+                }}
               >
-                <Plus className="w-[18px] h-[18px] md:w-4 md:h-4" />
+                <Eye className="w-[18px] h-[18px] md:w-3.5 md:h-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => setAddingFolder((v) => !v)}
-                title="New folder"
-                aria-label="New folder"
-                className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
+                onClick={() => {
+                  setFeedViewMenuPos(null);
+                  (onOpenFeedSettings ?? onOpenPreferences)();
+                }}
+                title="Manage feeds, folders & tags"
+                aria-label="Manage feeds, folders and tags"
+                className="touch-icon-btn p-2 md:p-1 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                 style={{ color: 'var(--text-muted)' }}
               >
-                <FolderPlus className="w-[18px] h-[18px] md:w-4 md:h-4" />
+                <Settings className="w-[18px] h-[18px] md:w-3.5 md:h-3.5" />
               </button>
             </div>
-          </div>
-
-          <div className="px-2 mb-2 flex items-center gap-1.5">
-            <div
-              className="flex-1 grid grid-cols-2 p-0.5 rounded-md border text-xs md:text-[11px]"
-              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border)' }}
-            >
-              <button
-                type="button"
-                onClick={() => onChangeSidebarFilterMode('unread')}
-                className="min-h-9 md:min-h-0 py-1.5 md:py-1 rounded font-medium leading-none cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: sidebarFilterMode === 'unread' ? 'var(--accent-subtle)' : 'transparent',
-                  color: sidebarFilterMode === 'unread' ? 'var(--accent)' : 'var(--text-muted)',
-                }}
-              >
-                Unread
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeSidebarFilterMode('all')}
-                className="min-h-9 md:min-h-0 py-1.5 md:py-1 rounded font-medium leading-none cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: sidebarFilterMode === 'all' ? 'var(--accent-subtle)' : 'transparent',
-                  color: sidebarFilterMode === 'all' ? 'var(--accent)' : 'var(--text-muted)',
-                }}
-              >
-                All
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onChangeSidebarSortMode(sidebarSortMode === 'alpha' ? 'unread' : 'alpha')}
-              title={
-                sidebarSortMode === 'alpha'
-                  ? 'Sorted A–Z (click to sort by unread count)'
-                  : 'Sorted by unread count (click to sort A–Z)'
-              }
-              aria-label={
-                sidebarSortMode === 'alpha'
-                  ? 'Sort feeds by unread count'
-                  : 'Sort feeds A to Z'
-              }
-              className="touch-icon-btn min-h-10 min-w-10 md:min-h-0 md:min-w-0 px-2 py-1.5 md:px-1.5 md:py-1 rounded-md border hover:bg-[var(--bg-hover)] cursor-pointer shrink-0 transition-colors"
-              style={{
-                backgroundColor: sidebarSortMode === 'unread' ? 'var(--accent-subtle)' : 'var(--bg-canvas)',
-                borderColor: sidebarSortMode === 'unread' ? 'var(--accent)' : 'var(--border)',
-                color: sidebarSortMode === 'unread' ? 'var(--accent)' : 'var(--text-secondary)',
-              }}
-            >
-              {sidebarSortMode === 'alpha' ? (
-                <ArrowDownAZ className="w-[18px] h-[18px] md:w-3.5 md:h-3.5" />
-              ) : (
-                <ArrowDownWideNarrow className="w-[18px] h-[18px] md:w-3.5 md:h-3.5" />
-              )}
-            </button>
           </div>
 
           {addingFolder && (
@@ -903,16 +1004,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }}
                       onDrop={(e) => handleFolderHeaderDrop(e, folder.id)}
                       style={rowStyle(fKey)}
-                      className="touch-row group w-full px-1 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] transition-colors duration-150 hover:bg-[var(--bg-hover)] cursor-grab active:cursor-grabbing"
+                      className="touch-row group w-full px-1.5 py-2 md:py-1.5 rounded-md flex items-center justify-between text-[13.5px] md:text-[13px] transition-colors duration-150 hover:bg-[var(--bg-hover)] cursor-grab active:cursor-grabbing"
                     >
                       <div className="flex items-center gap-0.5 min-w-0 flex-1">
-                        <GripVertical
-                          className="w-3 h-3 shrink-0 opacity-0 group-hover:opacity-45 transition-opacity"
-                          style={{ color: 'var(--text-muted)' }}
-                        />
                         <button
                           type="button"
                           onClick={() => onToggleFolderCollapse(folder.id, !folder.collapsed)}
+                          aria-label={`${folder.collapsed ? 'Expand' : 'Collapse'} ${folder.name}`}
+                          aria-expanded={!folder.collapsed}
                           className="touch-icon-btn p-2 md:p-0.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
                           style={{ color: 'var(--text-muted)' }}
                         >
@@ -927,7 +1026,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onClick={() => onSelectStream({ type: 'folder', id: folder.id })}
                           className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                         >
-                          {folder.collapsed ? (
+                          {folder.icon ? (
+                            <span
+                              aria-hidden="true"
+                              className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0 inline-flex items-center justify-center text-[15px] md:text-[14px] leading-none"
+                            >
+                              {folder.icon}
+                            </span>
+                          ) : folder.collapsed ? (
                             <FolderIcon className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0 opacity-75" />
                           ) : (
                             <FolderOpen className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0 opacity-75" />
@@ -939,6 +1045,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <UnreadMarkReadBadge
                         count={folder.unreadCount}
                         label={folder.name}
+                        active={fKey === activeKey}
                         onMarkRead={() => onMarkStreamRead({ type: 'folder', id: folder.id }, folder.name)}
                       />
                     </div>
@@ -958,7 +1065,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               handleFolderHeaderDrop(e, folder.id);
                             }
                           }}
-                          className="ml-4 pl-2 border-l space-y-0.5 mt-0.5 pb-0.5"
+                          className="ml-3 pl-1.5 border-l space-y-0.5 mt-0.5 pb-0.5"
                           style={{ borderColor: 'var(--border)' }}
                         >
                           {folderSubs.length === 0 && dragItem?.kind === 'feed' && (
@@ -1034,6 +1141,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={() => setAddingSearch((v) => !v)}
                 title="New saved search (Pro)"
+                aria-label="New saved search"
                 className="touch-icon-btn p-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
               >
@@ -1193,89 +1301,219 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </nav>
 
-      {/* Footer actions */}
-      <div className="border-t p-2 space-y-1 shrink-0" style={{ borderColor: 'var(--border)' }}>
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-1">
-          <button
-            type="button"
-            onClick={onOpenRules}
-            className="touch-action-btn px-2 py-2 md:py-1.5 rounded-md text-xs flex items-center justify-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ color: 'var(--text-secondary)' }}
-            title="Rules & mute filters"
-          >
-            <Sliders className="w-[18px] h-[18px] md:w-4 md:h-4" />
-            <span>Rules</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenPreferences}
-            className="touch-action-btn px-2 py-2 md:py-1.5 rounded-md text-xs flex items-center justify-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ color: 'var(--text-secondary)' }}
-            title="Preferences & OPML"
-          >
-            <Settings className="w-[18px] h-[18px] md:w-4 md:h-4" />
-            <span>Prefs</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenShortcuts}
-            className="hidden md:flex touch-action-btn px-2 py-2 md:py-1.5 rounded-md text-xs items-center justify-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer"
-            style={{ color: 'var(--text-secondary)' }}
-            title="Keyboard shortcuts (?)"
-          >
-            <Keyboard className="w-4 h-4" />
-            <span>Keys</span>
-          </button>
-        </div>
-
-        <div
-          className="px-2 py-1.5 flex items-center justify-between gap-2 text-xs border-t pt-2"
-          style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
-        >
-          <span className="truncate font-medium" title={user.email}>
-            {user.username}
-          </span>
-          <div className="flex items-center gap-1 shrink-0">
-            {user.isAdmin && (
-              <a
-                href="/admin"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onOpenAdmin();
-                }}
-                className="touch-icon-btn p-2 md:p-1.5 rounded hover:bg-[var(--bg-hover)] transition-colors"
-                style={{ color: 'var(--accent)' }}
-                title="Admin dashboard"
-              >
-                <Shield className="w-[18px] h-[18px] md:w-4 md:h-4" />
-              </a>
-            )}
-            <a
-              href="/pricing"
-              onClick={(e) => {
-                e.preventDefault();
-                onOpenPricing();
-              }}
-              className="px-1.5 py-0.5 rounded text-[11px] font-medium hover:bg-[var(--bg-hover)] transition-colors capitalize"
-              style={{
-                backgroundColor: user.plan === 'free' ? 'transparent' : 'var(--accent-subtle)',
-                color: user.plan === 'free' ? 'var(--text-secondary)' : 'var(--accent)',
-              }}
-              title="View plans & pricing"
-            >
-              {user.plan === 'free' ? 'Plans' : user.plan}
-            </a>
+      {/* Footer actions (mobile drawer only — desktop uses NavRail + ShellTopBar) */}
+      {isMobileDrawer && (
+        <div className="border-t p-2 space-y-1 shrink-0" style={{ borderColor: 'var(--border)' }}>
+          <div className="grid grid-cols-2 gap-1">
             <button
               type="button"
-              onClick={onLogout}
-              title="Sign out"
-              className="touch-icon-btn p-2 md:p-1.5 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+              onClick={onOpenRules}
+              className="touch-action-btn px-2 py-2 rounded-md text-xs flex items-center justify-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{ color: 'var(--text-secondary)' }}
+              title="Rules & mute filters"
             >
-              <LogOut className="w-[18px] h-[18px] md:w-4 md:h-4" />
+              <Sliders className="w-[18px] h-[18px]" />
+              <span>Rules</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenPreferences}
+              className="touch-action-btn px-2 py-2 rounded-md text-xs flex items-center justify-center gap-1 hover:bg-[var(--bg-hover)] cursor-pointer"
+              style={{ color: 'var(--text-secondary)' }}
+              title="Preferences & OPML"
+            >
+              <Settings className="w-[18px] h-[18px]" />
+              <span>Prefs</span>
             </button>
           </div>
+
+          <div
+            className="px-2 py-1.5 flex items-center justify-between gap-2 text-xs border-t pt-2"
+            style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+          >
+            <span className="truncate font-medium" title={user.email}>
+              {user.username}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              {import.meta.env.DEV && onOpenDesignSystem && (
+                <a
+                  href="/design-system"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenDesignSystem();
+                  }}
+                  className="touch-icon-btn p-2 rounded hover:bg-[var(--bg-hover)] transition-colors"
+                  style={{ color: 'var(--text-secondary)' }}
+                  title="Design System (dev only)"
+                  aria-label="Design System"
+                >
+                  <SwatchBook className="w-[18px] h-[18px]" />
+                </a>
+              )}
+              {user.isAdmin && (
+                <a
+                  href="/admin"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenAdmin();
+                  }}
+                  className="touch-icon-btn p-2 rounded hover:bg-[var(--bg-hover)] transition-colors"
+                  style={{ color: 'var(--accent)' }}
+                  title="Admin dashboard"
+                  aria-label="Admin dashboard"
+                >
+                  <Shield className="w-[18px] h-[18px]" />
+                </a>
+              )}
+              <a
+                href="/pricing"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onOpenPricing();
+                }}
+                className="px-1.5 py-0.5 rounded text-[11px] font-medium hover:bg-[var(--bg-hover)] transition-colors capitalize"
+                style={{
+                  backgroundColor: user.plan === 'free' ? 'transparent' : 'var(--accent-subtle)',
+                  color: user.plan === 'free' ? 'var(--text-secondary)' : 'var(--accent)',
+                }}
+                title="View plans & pricing"
+              >
+                {user.plan === 'free' ? 'Plans' : user.plan}
+              </a>
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Sign out"
+                aria-label="Sign out"
+                className="touch-icon-btn p-2 rounded hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+              >
+                <LogOut className="w-[18px] h-[18px]" />
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* Portaled Feed View & Sort Popover (escapes .shell-sidebar translucent vars & overflow) */}
+      {feedViewMenuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={feedViewMenuRef}
+            role="menu"
+            aria-label="Feed view and sort options"
+            data-ui-region="Feed View Popover"
+            data-ui-group="overlay"
+            className="fixed z-50 w-[220px] rounded-xl border p-2.5 space-y-2.5 shadow-xl modal-panel-enter"
+            style={{
+              left: feedViewMenuPos.left,
+              top: feedViewMenuPos.top,
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div className="space-y-1.5">
+              <div
+                className="px-1 text-[11px] font-semibold uppercase tracking-wide"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Show feeds
+              </div>
+              <div
+                data-ui-region="Filter Switcher"
+                data-ui-group="control"
+                className="grid grid-cols-2 p-0.5 rounded-md border text-xs"
+                style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+              >
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={sidebarFilterMode === 'unread'}
+                  onClick={() => onChangeSidebarFilterMode('unread')}
+                  className="min-h-8 md:min-h-0 py-1.5 md:py-1 rounded font-medium leading-none cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor:
+                      sidebarFilterMode === 'unread' ? 'var(--bg-surface)' : 'transparent',
+                    color:
+                      sidebarFilterMode === 'unread' ? 'var(--accent)' : 'var(--text-secondary)',
+                    boxShadow:
+                      sidebarFilterMode === 'unread' ? '0 1px 2px rgba(0,0,0,0.08)' : undefined,
+                  }}
+                >
+                  Unread
+                </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={sidebarFilterMode === 'all'}
+                  onClick={() => onChangeSidebarFilterMode('all')}
+                  className="min-h-8 md:min-h-0 py-1.5 md:py-1 rounded font-medium leading-none cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor:
+                      sidebarFilterMode === 'all' ? 'var(--bg-surface)' : 'transparent',
+                    color:
+                      sidebarFilterMode === 'all' ? 'var(--accent)' : 'var(--text-secondary)',
+                    boxShadow:
+                      sidebarFilterMode === 'all' ? '0 1px 2px rgba(0,0,0,0.08)' : undefined,
+                  }}
+                >
+                  All
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t space-y-0.5" style={{ borderColor: 'var(--border)' }}>
+              <div
+                className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Sort by
+              </div>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={sidebarSortMode === 'unread'}
+                onClick={() => {
+                  onChangeSidebarSortMode('unread');
+                  setFeedViewMenuPos(null);
+                }}
+                className="touch-row w-full px-2 py-1.5 rounded-md text-xs font-medium flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                style={{
+                  color:
+                    sidebarSortMode === 'unread' ? 'var(--accent)' : 'var(--text-primary)',
+                }}
+              >
+                <span className="flex items-center gap-2">
+                  <ArrowDownWideNarrow className="w-3.5 h-3.5 shrink-0" />
+                  <span>Unread count</span>
+                </span>
+                {sidebarSortMode === 'unread' && <Check className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={sidebarSortMode === 'alpha'}
+                onClick={() => {
+                  onChangeSidebarSortMode('alpha');
+                  setFeedViewMenuPos(null);
+                }}
+                className="touch-row w-full px-2 py-1.5 rounded-md text-xs font-medium flex items-center justify-between gap-2 hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                style={{
+                  color:
+                    sidebarSortMode === 'alpha' ? 'var(--accent)' : 'var(--text-primary)',
+                }}
+              >
+                <span className="flex items-center gap-2">
+                  <ArrowDownAZ className="w-3.5 h-3.5 shrink-0" />
+                  <span>Name (A–Z)</span>
+                </span>
+                {sidebarSortMode === 'alpha' && <Check className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
     </aside>
   );
 };

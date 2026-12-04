@@ -28,8 +28,13 @@ export function formatFullDate(timestamp: number): string {
   });
 }
 
+export function isHttpUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /^https?:\/\//i.test(url.trim());
+}
+
 export function getDomain(url: string | null | undefined): string {
-  if (!url) return '';
+  if (!url || !isHttpUrl(url)) return '';
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
@@ -80,7 +85,7 @@ let lastOpenedUrl = '';
 let lastOpenedAt = 0;
 
 export function openUrlInNewTab(url: string, background = false): void {
-  if (!url) return;
+  if (!isHttpUrl(url)) return;
   const now = Date.now();
   if (url === lastOpenedUrl && now - lastOpenedAt < 400) {
     return;

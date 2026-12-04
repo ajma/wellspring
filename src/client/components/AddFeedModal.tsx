@@ -1,9 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { Rss, Upload, Sparkles, X, Check, Loader2, ArrowUpRight, Compass, Plus } from 'lucide-react';
+import {
+  Rss,
+  Upload,
+  Sparkles,
+  X,
+  Check,
+  Loader2,
+  ArrowUpRight,
+  Compass,
+  Plus,
+  Mail,
+  Copy,
+  Lock,
+  Send,
+} from 'lucide-react';
 import {
   STARTER_FEEDS,
   getPlanLimits,
   type Folder,
+  type NewsletterInbox,
   type PlanTier,
   type SidebarSnapshot,
 } from '../../shared/types';
@@ -30,7 +45,11 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
 }) => {
   const limits = getPlanLimits(plan);
   const atFeedLimit = currentFeedCount >= limits.maxFeeds;
-  const [tab, setTab] = useState<'url' | 'suggested' | 'starter' | 'opml'>('url');
+  const [tab, setTab] = useState<'url' | 'newsletter' | 'suggested' | 'starter' | 'opml'>('url');
+  const [newsletterLabel, setNewsletterLabel] = useState('');
+  const [createdInbox, setCreatedInbox] = useState<NewsletterInbox | null>(null);
+  const [copiedNewsletter, setCopiedNewsletter] = useState(false);
+  const [sendingSample, setSendingSample] = useState(false);
   const [suggestions, setSuggestions] = useState<FeedSuggestion[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [followingUrl, setFollowingUrl] = useState<string | null>(null);
@@ -140,6 +159,53 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
     setOpmlText(text);
   };
 
+  const handleCreateNewsletter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newsletterLabel.trim()) return;
+    setBusy(true);
+    setError(null);
+    setErrorIsPlanLimit(false);
+    try {
+      const res = await api.createNewsletter({
+        label: newsletterLabel.trim(),
+        folderId: folderId || null,
+        newFolderName: !folderId && newFolderName.trim() ? newFolderName.trim() : null,
+      });
+      setCreatedInbox(res.inbox);
+      onSubscribed(
+        res.sidebar,
+        `Created newsletter address for ${res.inbox.label}`,
+        res.inbox.feedId
+      );
+      try {
+        await navigator.clipboard.writeText(res.inbox.address);
+        setCopiedNewsletter(true);
+      } catch {
+        // Ignore clipboard denial
+      }
+    } catch (err) {
+      setErrorIsPlanLimit(isPlanLimitError(err));
+      setError(err instanceof Error ? err.message : 'Failed to create newsletter address.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendSampleNewsletter = async () => {
+    if (!createdInbox || sendingSample) return;
+    setSendingSample(true);
+    setError(null);
+    try {
+      const res = await api.sendTestNewsletter(createdInbox.id);
+      if (res.inbox) setCreatedInbox(res.inbox);
+      onSubscribed(res.sidebar, `Delivered sample issue to ${createdInbox.label}`, createdInbox.feedId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to send sample issue.');
+    } finally {
+      setSendingSample(false);
+    }
+  };
+
   const handleOpmlImport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!opmlText.trim()) return;
@@ -205,6 +271,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
         >
           {[
             { id: 'url' as const, label: 'Feed URL', Icon: Rss },
+            { id: 'newsletter' as const, label: 'Newsletter', Icon: Mail },
             { id: 'suggested' as const, label: 'Suggested', Icon: Compass },
             { id: 'starter' as const, label: 'Starter Pack', Icon: Sparkles },
             { id: 'opml' as const, label: 'Import OPML', Icon: Upload },
@@ -256,6 +323,265 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
               </button>
             )}
           </div>
+
+          {tab === 'newsletter' && (
+            !limits.allowNewsletters ? (
+              <div
+                className="rounded-lg border p-4 space-y-3"
+                style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
+                  >
+                    <Lock className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold">Newsletter-to-RSS Inbox</span>
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide"
+                        style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
+                      >
+                        Pro
+                      </span>
+                    </div>
+                    <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      Get unlimited dedicated email addresses that route Substack, Ghost, Beehiiv, and
+                      any email newsletter straight into your Wellspring feeds — with open-tracking
+                      pixels stripped automatically.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPricing();
+                    }}
+                    className="px-3.5 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Upgrade to Pro</span>
+                  </button>
+                </div>
+              </div>
+            ) : createdInbox ? (
+              <div className="space-y-4">
+                <div
+                  className="rounded-lg border p-4 space-y-3"
+                  style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
+                    <Check className="w-4 h-4" />
+                    <span>Newsletter feed created — {createdInbox.label}</span>
+                  </div>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Subscribe to your newsletter using this dedicated email address. Every issue arrives
+                    directly in this feed with tracking pixels removed.
+                  </p>
+                  <div
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-md border"
+                    style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-strong)' }}
+                  >
+                    <code className="text-xs font-mono truncate select-all" style={{ color: 'var(--text-primary)' }}>
+                      {createdInbox.address}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(createdInbox.address).then(() => {
+                          setCopiedNewsletter(true);
+                          window.setTimeout(() => setCopiedNewsletter(false), 2000);
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      style={{
+                        backgroundColor: copiedNewsletter ? 'var(--accent-subtle)' : 'var(--bg-chrome)',
+                        color: copiedNewsletter ? 'var(--accent)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {copiedNewsletter ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedNewsletter ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {error && (
+                  <div
+                    className="text-xs px-3 py-2 rounded border"
+                    style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                  >
+                    {error}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={sendingSample}
+                    onClick={() => void handleSendSampleNewsletter()}
+                    className="px-3 py-2 rounded-md text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                    style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+                  >
+                    {sendingSample ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span>Send sample issue</span>
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatedInbox(null);
+                        setNewsletterLabel('');
+                        setCopiedNewsletter(false);
+                        setError(null);
+                      }}
+                      className="px-3 py-2 rounded-md text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
+                      style={{ borderColor: 'var(--border-strong)' }}
+                    >
+                      Create another
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-4 py-2 rounded-md text-xs font-medium text-white cursor-pointer hover:opacity-90"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleCreateNewsletter} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Newsletter name
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    required
+                    maxLength={80}
+                    value={newsletterLabel}
+                    onChange={(e) => setNewsletterLabel(e.target.value)}
+                    placeholder="e.g. Stratechery, Pragmatic Engineer, Weekly Digests"
+                    className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                    Generates a private, dedicated email address that delivers incoming emails straight into this feed.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Folder (optional)
+                    </label>
+                    <select
+                      value={folderId}
+                      onChange={(e) => setFolderId(e.target.value)}
+                      className="w-full px-2.5 py-2 text-sm rounded-md border outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <option value="">No folder (top-level)</option>
+                      {folders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.icon ? `${f.icon} ${f.name}` : f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Or create new folder
+                    </label>
+                    <input
+                      type="text"
+                      disabled={Boolean(folderId)}
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder="e.g. Newsletters"
+                      className="w-full px-3 py-2 text-sm rounded-md border outline-none disabled:opacity-50"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {error && (
+                  <div
+                    className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2"
+                    style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                  >
+                    <span>{error}</span>
+                    {errorIsPlanLimit && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenPricing();
+                        }}
+                        className="font-semibold underline shrink-0 cursor-pointer"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        View plans
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy || atFeedLimit || !newsletterLabel.trim()}
+                    className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
+                    <span>Generate address</span>
+                  </button>
+                </div>
+              </form>
+            )
+          )}
 
           {tab === 'url' && (
             <form onSubmit={handleSubscribe} className="space-y-4">

@@ -254,7 +254,16 @@ export const QuickAccessModal: React.FC<QuickAccessModalProps> = ({
           label: folder.name,
           sublabel: 'Folder',
           badge: folder.unreadCount,
-          icon: <Folder className="w-4 h-4" />,
+          icon: folder.icon ? (
+            <span
+              aria-hidden="true"
+              className="w-4 h-4 inline-flex items-center justify-center text-sm leading-none"
+            >
+              {folder.icon}
+            </span>
+          ) : (
+            <Folder className="w-4 h-4" />
+          ),
           onSelect: () => onNavigate({ type: 'folder', id: folder.id }),
         });
       }
@@ -330,6 +339,8 @@ export const QuickAccessModal: React.FC<QuickAccessModalProps> = ({
   ]);
 
   useEffect(() => {
+    void query;
+    void scope;
     setActiveIdx(0);
   }, [query, scope]);
 
@@ -373,6 +384,8 @@ export const QuickAccessModal: React.FC<QuickAccessModalProps> = ({
       onClick={onClose}
     >
       <div
+        data-ui-region="Command Palette"
+        data-ui-group="overlay"
         className="w-full max-w-xl rounded-xl border overflow-hidden modal-panel-enter"
         style={{
           backgroundColor: 'var(--bg-surface)',

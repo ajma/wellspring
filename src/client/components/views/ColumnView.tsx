@@ -6,6 +6,7 @@ import { formatRelativeTime } from '../../utils/format';
 import { smoothScrollToElement } from '../../utils/scroll';
 import { ArticleActionsBar } from '../ArticleActionsBar';
 import { ArticleBody } from '../ArticleBody';
+import { InfiniteScrollSentinel } from '../InfiniteScrollSentinel';
 
 const DEFAULT_LIST_WIDTH = 400;
 const MIN_LIST_WIDTH = 260;
@@ -134,6 +135,8 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
     <div ref={containerRef} className="h-full flex overflow-hidden">
       {/* Middle pane: resizable scrollable article list */}
       <div
+        data-ui-region="Article List"
+        data-ui-group="stream"
         className="w-full md:w-auto shrink-0 h-full overflow-y-auto divide-y"
         style={{
           width: isDesktop ? `${listWidth}px` : undefined,
@@ -281,19 +284,12 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
           );
         })}
 
-        {hasMore && (
-          <div className="p-4 text-center">
-            <button
-              type="button"
-              onClick={onLoadMore}
-              disabled={loadingMore}
-              className="px-3 py-1.5 text-xs font-medium rounded border hover:bg-[var(--bg-hover)] cursor-pointer"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
-            >
-              {loadingMore ? 'Loading…' : 'Load more'}
-            </button>
-          </div>
-        )}
+        <InfiniteScrollSentinel
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={onLoadMore}
+          compact
+        />
       </div>
 
       {/* Draggable split divider (desktop) */}
@@ -320,48 +316,46 @@ export const ColumnView: React.FC<ArticleViewCommonProps> = ({
       </div>
 
       {/* Right pane: dedicated reading panel */}
-      <div className="hidden md:flex flex-1 min-w-0 flex-col h-full overflow-hidden">
+      <div
+        data-ui-region="Reading Pane"
+        data-ui-group="stream"
+        className="hidden md:flex flex-1 min-w-0 flex-col h-full overflow-hidden"
+      >
         {activeArticle ? (
-          <>
+          <div ref={readingPaneRef} className="flex-1 overflow-y-auto px-6 lg:px-8 pt-5 pb-8">
             <div
-              className="px-4 sm:px-6 py-1.5 border-b shrink-0"
-              style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
+              key={activeArticle.id}
+              className={`w-full ${direction === 'prev' ? 'article-pane-prev' : 'article-pane-next'}`}
             >
-              <ArticleActionsBar
+              <ArticleBody
                 article={activeArticle}
+                fontSize={fontSize}
+                fontFamily={fontFamily}
                 showExtracted={extractedIds.has(activeArticle.id)}
                 extracting={extractingId === activeArticle.id}
-                onToggleRead={() => onToggleRead(activeArticle)}
-                onToggleStar={() => onToggleStar(activeArticle)}
-                onToggleReadLater={() => onToggleReadLater(activeArticle)}
-                onToggleExtract={() => onToggleExtract(activeArticle)}
-                onOpenTags={() => onOpenTags(activeArticle)}
-                onOpenOriginal={() => onOpenOriginal(activeArticle)}
-                onMarkAboveRead={() => onMarkAboveRead(Math.max(0, selectedIndex))}
-                onMarkBelowRead={() => onMarkBelowRead(Math.max(0, selectedIndex))}
+                alwaysExtractFeed={autoExtractFeedIds.has(activeArticle.feedId)}
+                onToggleExtracted={() => onToggleExtract(activeArticle)}
+                onToggleAlwaysExtractFeed={() => onToggleFeedAlwaysExtract(activeArticle.feedId)}
+                onSelectFeed={onSelectFeed}
+                onOutboundClick={() => onTrackOutboundClick?.(activeArticle)}
+                actionsBar={
+                  <ArticleActionsBar
+                    article={activeArticle}
+                    showExtracted={extractedIds.has(activeArticle.id)}
+                    extracting={extractingId === activeArticle.id}
+                    onToggleRead={() => onToggleRead(activeArticle)}
+                    onToggleStar={() => onToggleStar(activeArticle)}
+                    onToggleReadLater={() => onToggleReadLater(activeArticle)}
+                    onToggleExtract={() => onToggleExtract(activeArticle)}
+                    onOpenTags={() => onOpenTags(activeArticle)}
+                    onOpenOriginal={() => onOpenOriginal(activeArticle)}
+                    onMarkAboveRead={() => onMarkAboveRead(Math.max(0, selectedIndex))}
+                    onMarkBelowRead={() => onMarkBelowRead(Math.max(0, selectedIndex))}
+                  />
+                }
               />
             </div>
-
-            <div ref={readingPaneRef} className="flex-1 overflow-y-auto px-6 lg:px-8 pt-5 pb-8">
-              <div
-                key={activeArticle.id}
-                className={`w-full ${direction === 'prev' ? 'article-pane-prev' : 'article-pane-next'}`}
-              >
-                <ArticleBody
-                  article={activeArticle}
-                  fontSize={fontSize}
-                  fontFamily={fontFamily}
-                  showExtracted={extractedIds.has(activeArticle.id)}
-                  extracting={extractingId === activeArticle.id}
-                  alwaysExtractFeed={autoExtractFeedIds.has(activeArticle.feedId)}
-                  onToggleExtracted={() => onToggleExtract(activeArticle)}
-                  onToggleAlwaysExtractFeed={() => onToggleFeedAlwaysExtract(activeArticle.feedId)}
-                  onSelectFeed={onSelectFeed}
-                  onOutboundClick={() => onTrackOutboundClick?.(activeArticle)}
-                />
-              </div>
-            </div>
-          </>
+          </div>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center" style={{ color: 'var(--text-muted)' }}>
             <BookOpen className="w-10 h-10 mb-3 opacity-35" />

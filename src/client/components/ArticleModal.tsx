@@ -63,8 +63,10 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
   const navViaSwipeRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (bodyRef.current) {
-      bodyRef.current.scrollTop = 0;
+    void article.id;
+    const el = bodyRef.current;
+    if (el) {
+      el.scrollTop = 0;
     }
   }, [article.id, bodyRef]);
 
@@ -101,6 +103,8 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
       onClick={onClose}
     >
       <div
+        data-ui-region="Article Modal"
+        data-ui-group="overlay"
         className="w-full h-full sm:h-auto sm:max-w-[92vw] xl:max-w-[1400px] max-h-[100dvh] sm:max-h-[92vh] rounded-none sm:rounded-xl border-0 sm:border flex flex-col overflow-hidden modal-panel-enter"
         style={{
           backgroundColor: 'var(--bg-canvas)',
