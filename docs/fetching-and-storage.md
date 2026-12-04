@@ -7,6 +7,7 @@ This document describes the architecture, scheduling rules, and storage invarian
 - `src/worker/rss.ts` & `src/worker/sanitize.ts` — RSS 2.0, Atom, and JSON Feed parsing + HTML sanitization
 - `src/worker/routes/feeds.ts` — user-initiated refresh, subscribe, and OPML import endpoints
 - `src/worker/routes/articles.ts` — article queries, read-state watermark, full-text caching, and archive retention
+- `src/worker/newsletters.ts` & `src/worker/routes/newsletters.ts` — Newsletter-to-RSS inbound email routing, MIME parsing, tracking-pixel stripping, and inbox management
 - `migrations/0001_initial.sql` — D1 schema and FTS5 sync triggers
 
 ---
@@ -99,7 +100,28 @@ These invariants MUST be preserved across all routes and migrations:
 
 ---
 
-## 6. Future Horizontal Scaling Path
+## 6. Newsletter-to-RSS Inbox (Push Email Ingestion)
+
+Pro readers can generate unlimited dedicated email addresses (`nl-<slug>-<rand>@<domain>`, domain configurable via `NEWSLETTER_EMAIL_DOMAIN`, defaulting to the `EMAIL_FROM`/`SUPPORT_EMAIL` domain) stored in `newsletter_inboxes` and backed 1-to-1 by a private `feeds` row (`kind = 'newsletter'`, `url = 'newsletter://<inboxId>'`).
+
+### Inbound routing, DoS protection & parsing (`src/worker/newsletters.ts`)
+1. **Strict Worker `email()` router (`routeInboundEmail`):** Only routes explicit `SUPPORT_EMAIL` (including `+subtags`) to Support Inbox (`OPS_DB`, with a 5 MiB size cap and 20/hr per-sender rate limit) and known `newsletter_inboxes.local_part` addresses (supporting `+subaddress` stripping) to `ingestNewsletterEmail`. **Every other unknown recipient** (whether `nl-*`, `info@`, or random dictionary spam) is rejected immediately with SMTP permanent reject (`message.setReject`) so catch-all spam never pollutes Support Inbox or touches R2/MIME parsing.
+2. **Pre-MIME daily rate limits & size cap:** Enforces **15 emails/UTC-day per newsletter feed** (`MAX_NEWSLETTER_EMAILS_PER_FEED_DAY`), **200 emails/UTC-day per account** (`MAX_NEWSLETTER_EMAILS_PER_USER_DAY`), and a **5 MiB raw MIME cap** (`MAX_NEWSLETTER_EMAIL_BYTES`). Daily quota is claimed via an atomic conditional `UPDATE newsletter_inboxes ... WHERE daily_count < 15` **before** reading `message.raw` or invoking `postal-mime`, stopping email-flood and duplicate-replay CPU/R2 DoS upfront.
+3. **Privacy cleaning:** Strips hidden email preheader blocks (`display:none`, `max-height:0`, `opacity:0`, zero-width spacer floods), MSO conditionals, and 1×1 / ESP open-tracking pixels before running `sanitizeHtml`. Plain-text emails are converted into semantic paragraphs with safe auto-linked `http(s)` URLs.
+4. **Deduplication & storage:** Deduplicates by RFC 2822 `Message-ID` (falling back to a SHA-256 fingerprint), stores gzipped bodies in `CONTENT_BUCKET`, inserts metadata into `articles` (auto-indexing into `articles_fts`), and executes `applyRulesForFeedSubscribers`.
+5. **Pause vs. Delete / Rotate:**
+   - **Paused** or **downgraded (non-Pro)** inboxes silently drop new incoming messages without SMTP hard-bouncing so ESPs do not permanently suppress the address.
+   - **Rotating** replaces `local_part` in place so the old address immediately rejects future mail while preserving existing issues, read state, folder placement, and Rules.
+   - **Deleting / unsubscribing** removes the `newsletter_inboxes` row (causing future emails to reject) and the `subscriptions` row while preserving any Starred/Read Later issues.
+
+### Isolation & privacy invariants
+- **Never HTTP-polled:** `refreshStaleFeedsForCron`, `wakeUserFeeds`, `refreshFeedById`, and `POST /api/feeds/refresh-all` skip `kind = 'newsletter'` feeds.
+- **Never leaked publicly:** `recordTelemetryEvents`, `GET /api/discover/popular`, `GET /api/discover/suggestions`, `GET /api/u/:handle` (blogroll & starred), and Admin Telemetry exclude `kind = 'newsletter'` feeds.
+- **Valid OPML export:** `GET /api/opml/export` excludes `kind = 'newsletter'` feeds so exported OPML files only contain standard RSS/Atom/JSON Feed URLs.
+
+---
+
+## 7. Future Horizontal Scaling Path
 
 The current single-Worker Cron (`*/5 * * * *`, 25 feeds/tick = 300 fetches/hour) combined with adaptive exponential backoff comfortably supports several hundred active unique feeds.
 

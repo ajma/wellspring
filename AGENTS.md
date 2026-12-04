@@ -8,7 +8,7 @@ Instructions and architectural conventions for AI coding agents working in this 
 
 - **Naming convention:**
   - Public/marketing pages (home, auth, pricing, `<title>`): **Wellspring Reader**
-  - Short name in code, filenames, slugs, and Worker bindings: `Wellspring` / `wellspring` / `wellspring-db` / `wellspring-analytics`
+  - Short name in code, filenames, slugs, and Worker bindings: `Wellspring` / `wellspring` / `wellspring-core` / `wellspring-analytics` / `wellspring-ops` / `wellspring-content` / `wellspring-cache`
 
 ## Stack & Architecture
 
@@ -18,19 +18,23 @@ Instructions and architectural conventions for AI coding agents working in this 
 - **Shared (`src/shared/`)**: Pure TypeScript types and logic shared between Worker and Client (`types.ts`, `plans.ts`, `shortcuts.ts`, `admin.ts`, `telemetry.ts`, `costs.ts`).
 - **Worker API (`src/worker/`)**: Hono app mounted at `/api/*` (`src/worker/index.ts`) with Cron Trigger (`*/5 * * * *`) for adaptive background feed polling and session cleanup.
   - **Important route-mounting order in `src/worker/index.ts`:** `api.route('/auth', ...)` and `api.route('/fever', ...)` MUST stay mounted **before** `api.route('/', feedRoutes)` and `api.route('/', rulesAndTagsRoutes)`, because those root-mounted routers register `use('*', requireAuth)` which would otherwise intercept cookie-less routes like `/api/fever`.
-- **Two Cloudflare D1 Databases (`wrangler.jsonc`)**:
-  1. `DB` (`wellspring-db`, `migrations/0001_initial.sql`): Core application data — users, sessions, folders, feeds, subscriptions, articles, `articles_fts` (FTS5 virtual table + sync triggers), `user_articles`, tags, rules, `saved_searches`, `user_daily_usage`.
+- **Cloudflare Storage Architecture (`wrangler.jsonc`, with matching `-staging` resources under `env.staging`)**:
+  1. `DB` (`wellspring-core`, `migrations/0001_initial.sql`): Core reader data — `users`, `sessions`, `user_daily_usage`, `folders`, `feeds`, `subscriptions`, `articles` (metadata + `has_content`, `has_full_content`, `content_bytes`), `articles_fts` (FTS5 virtual table + sync triggers), `user_articles`, `tags`, `article_tags`, `rules`, `saved_searches`.
   2. `ANALYTICS_DB` (`wellspring-analytics`, `migrations-analytics/0001_initial.sql`): Isolated engagement telemetry — `telemetry_events`, `article_engagement_daily`, `article_user_engagement`, `feed_engagement_daily`. Powers Popular Articles, Suggested Sites, and `/admin` Telemetry & Costs tabs.
+  3. `OPS_DB` (`wellspring-ops`, `migrations-ops/0001_initial.sql`): Isolated admin & operations state — `admin_audit_logs`, `admin_audit_notes`, `app_config`, `support_tickets`, `support_messages`.
+  4. `CONTENT_BUCKET` (R2 `wellspring-content`, `src/worker/content-store.ts`): Gzipped permanent archive of heavy article HTML (`articles/{articleId}.json.gz`), fronted by free edge `caches.default` and lazy-loaded on open for List/Card/Magazine views.
+  5. `CACHE_KV` (KV `wellspring-cache`, `src/worker/cache.ts`): Read-heavy TTL caches for favicons (`favicon:{feedId}`), `config:app`, Dashboard Popular Articles, and Public Profiles (`/u/:handle`).
 
 ## Architecture Docs
 
 Read the relevant doc before changing core subsystems (and update it if you intentionally change an invariant or domain term):
 - [GLOSSARY.md](GLOSSARY.md) — canonical domain vocabulary (always use these terms in UI, code, and schema; avoid listed synonyms).
+- [DESIGN.md](DESIGN.md) — canonical design system specification (Tone Tiers, tokens, Shell Themes, typography, iconography, components, Dual-Mode UX, and motion; mirrored live at `/design-system` in dev).
 - [docs/fetching-and-storage.md](docs/fetching-and-storage.md) — feed fetching, adaptive exponential backoff, manual refresh cooldowns, deduplication, and article storage/read-state invariants.
 
 ## Database & Schema Conventions
 
-- **Pre-deploy schema consolidation:** Until production deployment, keep schema definitions consolidated in `migrations/0001_initial.sql` (and `migrations-analytics/0001_initial.sql`) rather than creating `0002+` files. When adding a table or column, update `0001_initial.sql` AND apply the matching `ALTER TABLE` / `CREATE TABLE` directly to the local D1 database (`npx wrangler d1 execute wellspring-db --local --command "..."`) so local data is preserved.
+- **Pre-deploy schema consolidation:** Until production deployment, keep schema definitions consolidated in `migrations/0001_initial.sql`, `migrations-analytics/0001_initial.sql`, and `migrations-ops/0001_initial.sql` rather than creating `0002+` files. When adding a table or column, update `0001_initial.sql` AND apply the matching `ALTER TABLE` / `CREATE TABLE` directly to the local D1 database (`npx wrangler d1 execute wellspring-core --local --command "..."`) so local data is preserved.
 - **Key column names to double-check:**
   - `feeds` uses `url` (not `feed_url`) and `last_error` (not `error_count`).
   - `subscriptions.marked_all_read_at` is an O(1) watermark timestamp used by `EFFECTIVE_IS_READ_SQL` in `src/worker/routes/articles.ts`. Any code inserting into `user_articles` (e.g. starring, read-later) MUST preserve effective read state relative to `marked_all_read_at`.
@@ -53,6 +57,7 @@ Read the relevant doc before changing core subsystems (and update it if you inte
 - **Tailwind CSS v4 cascade (`src/client/index.css`)**: Base element styles like `kbd` MUST stay inside `@layer base`, and reusable helper classes like `.touch-icon-btn` / `.touch-action-btn` / `.touch-row` MUST stay inside `@layer components` so responsive utilities (`hidden`, `md:hidden`, `md:inline-flex`) can override them.
 - **Desktop & Mobile Modes (Dual-Mode UX):**
   - The app supports both **desktop mode** (`>= 768px` / `md+`, keyboard-first, persistent sidebar, 3-pane Column view) and **mobile mode** (`< 768px`, touch-first, slide-over sidebar drawer, fullscreen article modal, installable PWA). Every new UI feature MUST be designed and verified for both modes.
+  - **App Shell & Workspace Frame default:** Most authenticated screens (e.g., Reader Streams, Settings, Profile, Help, Design System) MUST be built inside the **Workspace Frame** so the **Top Bar** and **Nav Rail** stay visible. Always check with the user before deviating to a standalone full-screen layout that hides the Top Bar and Nav Rail.
   - **Touch target sizing:** Use `.touch-icon-btn`, `.touch-action-btn`, and `.touch-row` (enforcing ≥40–44px tap targets on coarse pointers) and appropriately sized mobile icons (`w-[18px] h-[18px]` / `w-5 h-5`) without bloating desktop mouse density.
   - **Swipe actions:** Preserve and consider touch gestures — e.g., horizontal swipe for prev/next article navigation in `ArticleModal` (`src/client/hooks/useHorizontalSwipe.ts`) — and avoid horizontal-scroll conflicts with swipeable surfaces.
   - **Iconography & shortcut visibility:** Global CSS enforces `svg.lucide { stroke-width: 1.6px; }` with `vector-effect: non-scaling-stroke`. Hide keyboard shortcut hints (`<kbd>`, `Keys` button, `Press ...`) below `md` (768px) and show touch-friendly copy instead.
@@ -77,8 +82,7 @@ npm run build       # builds both wellspring Worker and client bundles
 
 For local DB migrations:
 ```bash
-npm run db:migrate:local
-npm run db:analytics:migrate:local
+npm run db:migrate:all:local
 ```
 
 Never commit `.dev.vars`, `.wrangler/`, `dist/`, or `node_modules/`.
