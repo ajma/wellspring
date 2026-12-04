@@ -67,6 +67,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
   const [errorIsPlanLimit, setErrorIsPlanLimit] = useState(false);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
     if (tab !== 'suggested') return;
     let active = true;
     setLoadingSuggestions(true);
@@ -235,11 +243,11 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/50"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-xl border overflow-hidden"
+        className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-2xl border overflow-hidden"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -247,26 +255,52 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Header */}
         <div
-          className="px-5 py-3.5 border-b flex items-center justify-between"
+          className="px-6 py-4 border-b flex items-center justify-between gap-4 shrink-0"
           style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
         >
-          <div className="flex items-center gap-2">
-            <Rss className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-            <h2 className="text-sm font-semibold">Add Subscriptions</h2>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Rss className="w-[18px] h-[18px] shrink-0" style={{ color: 'var(--accent)' }} />
+            <h2 className="text-base font-semibold truncate">Add Subscriptions</h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="touch-icon-btn p-2 sm:p-1.5 rounded-md hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <X className="w-5 h-5 sm:w-4 sm:h-4" />
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <div
+              className="hidden sm:flex items-center gap-2 text-xs tabular-nums"
+              style={{ color: atFeedLimit ? 'var(--danger)' : 'var(--text-muted)' }}
+            >
+              <span>
+                {currentFeedCount.toLocaleString()} / {limits.maxFeeds.toLocaleString()} feeds ({limits.name})
+              </span>
+              {plan !== 'pro' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenPricing();
+                  }}
+                  className="font-medium inline-flex items-center gap-0.5 hover:underline cursor-pointer"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  <span>Upgrade</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close dialog"
+              className="touch-icon-btn p-2 sm:p-1.5 rounded-lg hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <X className="w-5 h-5 sm:w-4 sm:h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Tabs */}
         <div
-          className="px-5 pt-3 border-b flex gap-4 text-xs font-medium overflow-x-auto"
+          className="px-6 border-b flex items-center gap-6 text-[13px] font-medium overflow-x-auto shrink-0"
           style={{ borderColor: 'var(--border)' }}
         >
           {[
@@ -283,7 +317,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 setTab(id);
                 setError(null);
               }}
-              className="pb-2.5 border-b-2 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              className="py-3 border-b-2 inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               style={{
                 borderColor: tab === id ? 'var(--accent)' : 'transparent',
                 color: tab === id ? 'var(--accent)' : 'var(--text-muted)',
@@ -295,49 +329,54 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
           ))}
         </div>
 
-        <div className="p-5">
-          {/* Feed quota bar */}
-          <div
-            className="mb-4 px-3 py-2 rounded-md border flex items-center justify-between gap-2 text-xs"
-            style={{
-              backgroundColor: atFeedLimit ? 'rgba(220, 38, 38, 0.06)' : 'var(--bg-chrome)',
-              borderColor: atFeedLimit ? 'var(--danger)' : 'var(--border)',
-              color: atFeedLimit ? 'var(--danger)' : 'var(--text-secondary)',
-            }}
-          >
-            <span className="tabular-nums">
-              {currentFeedCount.toLocaleString()} / {limits.maxFeeds.toLocaleString()} feeds used ({limits.name})
-            </span>
-            {plan !== 'pro' && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenPricing();
-                }}
-                className="font-medium inline-flex items-center gap-0.5 hover:underline cursor-pointer shrink-0"
-                style={{ color: 'var(--accent)' }}
-              >
-                <span>Upgrade</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+        {/* Scrollable body */}
+        <div className="p-6 overflow-y-auto flex-1 min-h-0">
+          {/* Mobile quota line OR limit-reached warning banner */}
+          {(atFeedLimit || plan !== 'pro') && (
+            <div
+              className={`${atFeedLimit ? 'flex' : 'flex sm:hidden'} mb-5 px-3.5 py-2.5 rounded-lg border items-center justify-between gap-2 text-xs`}
+              style={{
+                backgroundColor: atFeedLimit ? 'rgba(220, 38, 38, 0.06)' : 'var(--bg-chrome)',
+                borderColor: atFeedLimit ? 'var(--danger)' : 'var(--border)',
+                color: atFeedLimit ? 'var(--danger)' : 'var(--text-secondary)',
+              }}
+            >
+              <span className="tabular-nums">
+                {atFeedLimit
+                  ? `Feed limit reached: ${currentFeedCount.toLocaleString()} / ${limits.maxFeeds.toLocaleString()} feeds (${limits.name})`
+                  : `${currentFeedCount.toLocaleString()} / ${limits.maxFeeds.toLocaleString()} feeds used (${limits.name})`}
+              </span>
+              {plan !== 'pro' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenPricing();
+                  }}
+                  className="font-medium inline-flex items-center gap-0.5 hover:underline cursor-pointer shrink-0"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  <span>Upgrade</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {tab === 'newsletter' && (
             !limits.allowNewsletters ? (
               <div
-                className="rounded-lg border p-4 space-y-3"
+                className="rounded-xl border p-5 space-y-4"
                 style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
               >
-                <div className="flex items-start gap-3">
+                <div className="flex items-start gap-3.5">
                   <div
-                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                    className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
                     style={{ backgroundColor: 'var(--accent-subtle)', color: 'var(--accent)' }}
                   >
                     <Lock className="w-4 h-4" />
                   </div>
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold">Newsletter-to-RSS Inbox</span>
                       <span
@@ -347,18 +386,18 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                         Pro
                       </span>
                     </div>
-                    <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                       Get unlimited dedicated email addresses that route Substack, Ghost, Beehiiv, and
                       any email newsletter straight into your Wellspring feeds — with open-tracking
                       pixels stripped automatically.
                     </p>
                   </div>
                 </div>
-                <div className="flex justify-end gap-2 pt-1">
+                <div className="flex justify-end gap-2.5 pt-2">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
+                    className="touch-action-btn px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
                     style={{ borderColor: 'var(--border-strong)' }}
                   >
                     Cancel
@@ -369,7 +408,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                       onClose();
                       onOpenPricing();
                     }}
-                    className="px-3.5 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90"
+                    className="touch-action-btn px-4 py-2 rounded-lg text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90"
                     style={{ backgroundColor: 'var(--accent)' }}
                   >
                     <Sparkles className="w-3.5 h-3.5" />
@@ -378,21 +417,21 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 </div>
               </div>
             ) : createdInbox ? (
-              <div className="space-y-4">
+              <div className="space-y-5">
                 <div
-                  className="rounded-lg border p-4 space-y-3"
+                  className="rounded-xl border p-5 space-y-3.5"
                   style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
                 >
-                  <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--accent)' }}>
+                  <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--accent)' }}>
                     <Check className="w-4 h-4" />
                     <span>Newsletter feed created — {createdInbox.label}</span>
                   </div>
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                     Subscribe to your newsletter using this dedicated email address. Every issue arrives
                     directly in this feed with tracking pixels removed.
                   </p>
                   <div
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-md border"
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg border"
                     style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-strong)' }}
                   >
                     <code className="text-xs font-mono truncate select-all" style={{ color: 'var(--text-primary)' }}>
@@ -406,7 +445,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                           window.setTimeout(() => setCopiedNewsletter(false), 2000);
                         });
                       }}
-                      className="px-2.5 py-1 rounded text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      className="px-3 py-1.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                       style={{
                         backgroundColor: copiedNewsletter ? 'var(--accent-subtle)' : 'var(--bg-chrome)',
                         color: copiedNewsletter ? 'var(--accent)' : 'var(--text-secondary)',
@@ -420,19 +459,22 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
 
                 {error && (
                   <div
-                    className="text-xs px-3 py-2 rounded border"
+                    className="text-xs px-3.5 py-2.5 rounded-lg border"
                     style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
                   >
                     {error}
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t"
+                  style={{ borderColor: 'var(--border)' }}
+                >
                   <button
                     type="button"
                     disabled={sendingSample}
                     onClick={() => void handleSendSampleNewsletter()}
-                    className="px-3 py-2 rounded-md text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                    className="touch-action-btn px-3.5 py-2 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-50"
                     style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
                   >
                     {sendingSample ? (
@@ -443,7 +485,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                     <span>Send sample issue</span>
                   </button>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -452,7 +494,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                         setCopiedNewsletter(false);
                         setError(null);
                       }}
-                      className="px-3 py-2 rounded-md text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
+                      className="touch-action-btn px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
                       style={{ borderColor: 'var(--border-strong)' }}
                     >
                       Create another
@@ -460,7 +502,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                     <button
                       type="button"
                       onClick={onClose}
-                      className="px-4 py-2 rounded-md text-xs font-medium text-white cursor-pointer hover:opacity-90"
+                      className="touch-action-btn px-5 py-2 rounded-lg text-xs font-medium text-white cursor-pointer hover:opacity-90"
                       style={{ backgroundColor: 'var(--accent)' }}
                     >
                       Done
@@ -469,9 +511,9 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleCreateNewsletter} className="space-y-4">
+              <form onSubmit={handleCreateNewsletter} className="space-y-5">
                 <div>
-                  <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                     Newsletter name
                   </label>
                   <input
@@ -482,27 +524,27 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                     value={newsletterLabel}
                     onChange={(e) => setNewsletterLabel(e.target.value)}
                     placeholder="e.g. Stratechery, Pragmatic Engineer, Weekly Digests"
-                    className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:border-[var(--accent)]"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-lg border outline-none focus:border-[var(--accent)]"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       borderColor: 'var(--border-strong)',
                       color: 'var(--text-primary)',
                     }}
                   />
-                  <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                  <p className="text-xs mt-1.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                     Generates a private, dedicated email address that delivers incoming emails straight into this feed.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                       Folder (optional)
                     </label>
                     <select
                       value={folderId}
                       onChange={(e) => setFolderId(e.target.value)}
-                      className="w-full px-2.5 py-2 text-sm rounded-md border outline-none"
+                      className="w-full px-3 py-2.5 text-sm rounded-lg border outline-none"
                       style={{
                         backgroundColor: 'var(--bg-canvas)',
                         borderColor: 'var(--border-strong)',
@@ -519,7 +561,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                       Or create new folder
                     </label>
                     <input
@@ -528,7 +570,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                       value={newFolderName}
                       onChange={(e) => setNewFolderName(e.target.value)}
                       placeholder="e.g. Newsletters"
-                      className="w-full px-3 py-2 text-sm rounded-md border outline-none disabled:opacity-50"
+                      className="w-full px-3.5 py-2.5 text-sm rounded-lg border outline-none disabled:opacity-50"
                       style={{
                         backgroundColor: 'var(--bg-canvas)',
                         borderColor: 'var(--border-strong)',
@@ -540,7 +582,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
 
                 {error && (
                   <div
-                    className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2"
+                    className="text-xs px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-2"
                     style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
                   >
                     <span>{error}</span>
@@ -560,11 +602,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   </div>
                 )}
 
-                <div className="flex justify-end gap-2 pt-2">
+                <div
+                  className="flex justify-end gap-2.5 pt-4 border-t"
+                  style={{ borderColor: 'var(--border)' }}
+                >
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
+                    className="touch-action-btn px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
                     style={{ borderColor: 'var(--border-strong)' }}
                   >
                     Cancel
@@ -572,7 +617,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   <button
                     type="submit"
                     disabled={busy || atFeedLimit || !newsletterLabel.trim()}
-                    className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 disabled:opacity-50"
+                    className="touch-action-btn px-5 py-2 rounded-lg text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 disabled:opacity-50"
                     style={{ backgroundColor: 'var(--accent)' }}
                   >
                     {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
@@ -584,9 +629,9 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
           )}
 
           {tab === 'url' && (
-            <form onSubmit={handleSubscribe} className="space-y-4">
+            <form onSubmit={handleSubscribe} className="space-y-5">
               <div>
-                <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                   Feed or website URL
                 </label>
                 <input
@@ -596,27 +641,27 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://blog.cloudflare.com or https://hnrss.org/frontpage"
-                  className="w-full px-3 py-2 text-sm rounded-md border outline-none focus:border-[var(--accent)]"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border outline-none focus:border-[var(--accent)]"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     borderColor: 'var(--border-strong)',
                     color: 'var(--text-primary)',
                   }}
                 />
-                <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                <p className="text-xs mt-1.5 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                   Supports RSS 2.0, Atom, JSON Feed, and automatic feed discovery from normal website URLs.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                     Folder (optional)
                   </label>
                   <select
                     value={folderId}
                     onChange={(e) => setFolderId(e.target.value)}
-                    className="w-full px-2.5 py-2 text-sm rounded-md border outline-none"
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border outline-none"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       borderColor: 'var(--border-strong)',
@@ -626,14 +671,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                     <option value="">No folder (top-level)</option>
                     {folders.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.name}
+                        {f.icon ? `${f.icon} ${f.name}` : f.name}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                     Or create new folder
                   </label>
                   <input
@@ -642,7 +687,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
                     placeholder="e.g. Engineering"
-                    className="w-full px-3 py-2 text-sm rounded-md border outline-none disabled:opacity-50"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-lg border outline-none disabled:opacity-50"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       borderColor: 'var(--border-strong)',
@@ -653,7 +698,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                   Custom name (optional)
                 </label>
                 <input
@@ -661,7 +706,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
                   placeholder="Leave blank to use feed title"
-                  className="w-full px-3 py-2 text-sm rounded-md border outline-none"
+                  className="w-full px-3.5 py-2.5 text-sm rounded-lg border outline-none"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     borderColor: 'var(--border-strong)',
@@ -671,7 +716,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
               </div>
 
               {error && (
-                <div className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                <div className="text-xs px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
                   <span>{error}</span>
                   {errorIsPlanLimit && (
                     <button
@@ -689,11 +734,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div
+                className="flex justify-end gap-2.5 pt-4 border-t"
+                style={{ borderColor: 'var(--border)' }}
+              >
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
+                  className="touch-action-btn px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
                   style={{ borderColor: 'var(--border-strong)' }}
                 >
                   Cancel
@@ -701,7 +749,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="touch-action-btn px-5 py-2 rounded-lg text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 hover:opacity-90"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
                   {busy && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -713,11 +761,11 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
 
           {tab === 'starter' && (
             <div className="space-y-4">
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                 Pick curated feeds to subscribe and fetch live articles right away:
               </p>
 
-              <div className="space-y-2 max-h-64 overflow-y-auto">
+              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
                 {STARTER_FEEDS.map((feed) => {
                   const checked = selectedStarters.has(feed.url);
                   return (
@@ -732,7 +780,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                           return next;
                         });
                       }}
-                      className="w-full p-2.5 rounded-lg border flex items-start gap-3 text-left cursor-pointer hover:bg-[var(--bg-hover)]"
+                      className="w-full p-3.5 rounded-xl border flex items-start gap-3.5 text-left cursor-pointer hover:bg-[var(--bg-hover)] transition-colors"
                       style={{
                         borderColor: checked ? 'var(--accent)' : 'var(--border)',
                         backgroundColor: checked ? 'var(--bg-selected)' : 'transparent',
@@ -748,16 +796,16 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                         {checked && <Check className="w-3 h-3 text-white" />}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-3">
                           <span className="text-sm font-medium truncate">{feed.title}</span>
                           <span
-                            className="text-[11px] px-1.5 py-0.5 rounded shrink-0"
+                            className="text-[11px] px-2 py-0.5 rounded-md shrink-0"
                             style={{ backgroundColor: 'var(--bg-chrome)', color: 'var(--text-muted)' }}
                           >
                             {feed.folder}
                           </span>
                         </div>
-                        <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        <div className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
                           {feed.description}
                         </div>
                       </div>
@@ -767,7 +815,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
               </div>
 
               {error && (
-                <div className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                <div className="text-xs px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
                   <span>{error}</span>
                   {errorIsPlanLimit && (
                     <button
@@ -785,11 +833,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 </div>
               )}
 
-              <div className="flex justify-end gap-2">
+              <div
+                className="flex justify-end gap-2.5 pt-4 border-t"
+                style={{ borderColor: 'var(--border)' }}
+              >
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer"
+                  className="touch-action-btn px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
                   style={{ borderColor: 'var(--border-strong)' }}
                 >
                   Cancel
@@ -798,7 +849,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                   type="button"
                   onClick={handleStarterPack}
                   disabled={busy || selectedStarters.size === 0}
-                  className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="touch-action-btn px-5 py-2 rounded-lg text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 hover:opacity-90"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
                   {busy && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -809,14 +860,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
           )}
 
           {tab === 'suggested' && (
-            <div className="space-y-3">
-              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            <div className="space-y-4">
+              <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                 Sites recommended based on reader overlap, reading time, and popular open-web feeds.
               </p>
 
               {error && (
                 <div
-                  className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2"
+                  className="text-xs px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-2"
                   style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}
                 >
                   <span>{error}</span>
@@ -837,16 +888,16 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
               )}
 
               {loadingSuggestions ? (
-                <div className="py-10 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+                <div className="py-12 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>Loading suggestions…</span>
                 </div>
               ) : suggestions.length === 0 ? (
-                <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                   You’re already following all suggested feeds right now.
                 </div>
               ) : (
-                <div className="max-h-72 overflow-y-auto space-y-2 pr-0.5">
+                <div className="max-h-[360px] overflow-y-auto space-y-2.5 pr-1">
                   {suggestions.map((site) => {
                     const isBusy = followingUrl === site.feedUrl;
                     const isFollowed = followedUrls.has(site.feedUrl);
@@ -854,18 +905,18 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                     return (
                       <div
                         key={site.feedUrl}
-                        className="p-3 rounded-lg border flex items-center justify-between gap-3"
+                        className="p-3.5 rounded-xl border flex items-center justify-between gap-4"
                         style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border)' }}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold truncate">{site.title}</div>
-                          <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-sm font-semibold truncate">{site.title}</div>
+                          <div className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
                             {domain ? `${domain} · ` : ''}
                             {site.reason}
                           </div>
                           {site.description && (
                             <div
-                              className="text-[11px] mt-0.5 line-clamp-1"
+                              className="text-xs pt-0.5 line-clamp-1"
                               style={{ color: 'var(--text-secondary)' }}
                             >
                               {site.description}
@@ -876,7 +927,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                           type="button"
                           disabled={isBusy || isFollowed}
                           onClick={() => void handleFollowSuggestion(site)}
-                          className="px-2.5 py-1.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-70 hover:bg-[var(--bg-hover)]"
+                          className="touch-action-btn px-3.5 py-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-70 hover:bg-[var(--bg-hover)]"
                           style={{
                             borderColor: isFollowed ? 'var(--accent)' : 'var(--border-strong)',
                             backgroundColor: isFollowed ? 'var(--accent-subtle)' : 'var(--bg-surface)',
@@ -898,11 +949,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 </div>
               )}
 
-              <div className="flex justify-end pt-1">
+              <div
+                className="flex justify-end pt-4 border-t"
+                style={{ borderColor: 'var(--border)' }}
+              >
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer"
+                  className="touch-action-btn px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
                   style={{ borderColor: 'var(--border-strong)' }}
                 >
                   Done
@@ -912,29 +966,29 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
           )}
 
           {tab === 'opml' && (
-            <form onSubmit={handleOpmlImport} className="space-y-4">
+            <form onSubmit={handleOpmlImport} className="space-y-5">
               <div>
-                <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                <label className="block text-xs font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
                   Upload OPML file (.opml or .xml)
                 </label>
                 <input
                   type="file"
                   accept=".opml,.xml,text/xml,application/xml"
                   onChange={handleOpmlFile}
-                  className="block w-full text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border file:text-xs file:font-medium file:cursor-pointer"
+                  className="block w-full text-xs file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border file:text-xs file:font-medium file:cursor-pointer"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium mb-1" style={{ color: 'var(--text-secondary)' }}>
+                <label className="block text-xs font-medium mb-1.5" style={{ color: 'var(--text-secondary)' }}>
                   Or paste OPML XML
                 </label>
                 <textarea
-                  rows={6}
+                  rows={7}
                   value={opmlText}
                   onChange={(e) => setOpmlText(e.target.value)}
                   placeholder='<opml version="2.0">...</opml>'
-                  className="w-full px-3 py-2 text-xs font-mono rounded-md border outline-none"
+                  className="w-full px-3.5 py-2.5 text-xs font-mono rounded-lg border outline-none focus:border-[var(--accent)]"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     borderColor: 'var(--border-strong)',
@@ -944,7 +998,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
               </div>
 
               {error && (
-                <div className="text-xs px-3 py-2 rounded border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
+                <div className="text-xs px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-2" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>
                   <span>{error}</span>
                   {errorIsPlanLimit && (
                     <button
@@ -962,11 +1016,14 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 </div>
               )}
 
-              <div className="flex justify-end gap-2">
+              <div
+                className="flex justify-end gap-2.5 pt-4 border-t"
+                style={{ borderColor: 'var(--border)' }}
+              >
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3.5 py-2 rounded-md text-xs font-medium border cursor-pointer"
+                  className="touch-action-btn px-4 py-2 rounded-lg text-xs font-medium border cursor-pointer hover:bg-[var(--bg-hover)]"
                   style={{ borderColor: 'var(--border-strong)' }}
                 >
                   Cancel
@@ -974,7 +1031,7 @@ export const AddFeedModal: React.FC<AddFeedModalProps> = ({
                 <button
                   type="submit"
                   disabled={busy || !opmlText.trim()}
-                  className="px-4 py-2 rounded-md text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  className="touch-action-btn px-5 py-2 rounded-lg text-xs font-medium text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 hover:opacity-90"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
                   {busy && <Loader2 className="w-4 h-4 animate-spin" />}
