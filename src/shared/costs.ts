@@ -10,6 +10,18 @@ export const CLOUDFLARE_RATES = {
   includedD1StorageGb: 5.0,
   overagePerGbMonthStorage: 0.75,
   d1PerDatabaseHardCapGb: 10.0,
+  includedR2StorageGb: 10.0,
+  overagePerGbMonthR2Storage: 0.015,
+  includedR2ClassAPerMonth: 1_000_000,
+  overagePerMillionR2ClassA: 4.5,
+  includedR2ClassBPerMonth: 10_000_000,
+  overagePerMillionR2ClassB: 0.36,
+  includedKvStorageGb: 1.0,
+  overagePerGbMonthKvStorage: 0.5,
+  includedKvReadsPerMonth: 10_000_000,
+  overagePerMillionKvReads: 0.5,
+  includedKvWritesPerMonth: 1_000_000,
+  overagePerMillionKvWrites: 5.0,
   plusAnnualPrice: 48.0,
   proAnnualPrice: 89.0,
   stripePercent: 0.029,
@@ -27,7 +39,7 @@ export interface ResourceUsageSnapshot {
   discountedPaidUsers?: number;
   compedPaidUsers?: number; // 100% off -> $0 charge & $0 Stripe fee
   annualDiscountUsd?: number;
-  // Main DB (wellspring-db)
+  // Core DB (wellspring-core)
   totalFeeds: number;
   totalArticles: number;
   articlesLast30d: number;
@@ -38,6 +50,15 @@ export interface ResourceUsageSnapshot {
   telemetryEventsTotal: number;
   telemetryEvents30d: number;
   analyticsDbEstimatedBytes: number;
+  // Ops DB (wellspring-ops), R2 Content Bucket (wellspring-content), & KV Cache (wellspring-cache)
+  opsDbEstimatedBytes?: number;
+  r2ContentEstimatedBytes?: number;
+  avgArticleR2Bytes?: number;
+  estR2ClassAOps30d?: number;
+  estR2ClassBOps30d?: number;
+  kvEstimatedBytes?: number;
+  estKvReads30d?: number;
+  estKvWrites30d?: number;
   // Estimated monthly traffic / DB ops
   estWorkerRequests30d: number;
   estD1Reads30d: number;
@@ -124,10 +145,36 @@ export function buildAdminCostsReport(
   const bytesPerGb = 1024 * 1024 * 1024;
   const mainDbGb = usage.mainDbEstimatedBytes / bytesPerGb;
   const analyticsDbGb = usage.analyticsDbEstimatedBytes / bytesPerGb;
-  const totalStorageGb = mainDbGb + analyticsDbGb;
+  const opsDbGb = (usage.opsDbEstimatedBytes ?? 0) / bytesPerGb;
+  const totalStorageGb = mainDbGb + analyticsDbGb + opsDbGb;
+  const r2StorageGb = (usage.r2ContentEstimatedBytes ?? 0) / bytesPerGb;
 
   const storageOverageGb = Math.max(0, totalStorageGb - CLOUDFLARE_RATES.includedD1StorageGb);
   const storageOverageMonthly = storageOverageGb * CLOUDFLARE_RATES.overagePerGbMonthStorage;
+
+  const r2StorageOverageGb = Math.max(0, r2StorageGb - CLOUDFLARE_RATES.includedR2StorageGb);
+  const r2StorageOverageMonthly = r2StorageOverageGb * CLOUDFLARE_RATES.overagePerGbMonthR2Storage;
+  const r2ClassAOps = usage.estR2ClassAOps30d ?? 0;
+  const r2ClassBOps = usage.estR2ClassBOps30d ?? 0;
+  const r2OpsOverageMonthly =
+    Math.max(0, (r2ClassAOps - CLOUDFLARE_RATES.includedR2ClassAPerMonth) / 1_000_000) *
+      CLOUDFLARE_RATES.overagePerMillionR2ClassA +
+    Math.max(0, (r2ClassBOps - CLOUDFLARE_RATES.includedR2ClassBPerMonth) / 1_000_000) *
+      CLOUDFLARE_RATES.overagePerMillionR2ClassB;
+  const r2TotalMonthly = r2StorageOverageMonthly + r2OpsOverageMonthly;
+
+  const kvStorageGb = (usage.kvEstimatedBytes ?? 0) / bytesPerGb;
+  const kvReads = usage.estKvReads30d ?? 0;
+  const kvWrites = usage.estKvWrites30d ?? 0;
+  const kvStorageOverageMonthly =
+    Math.max(0, kvStorageGb - CLOUDFLARE_RATES.includedKvStorageGb) *
+    CLOUDFLARE_RATES.overagePerGbMonthKvStorage;
+  const kvOpsOverageMonthly =
+    Math.max(0, (kvReads - CLOUDFLARE_RATES.includedKvReadsPerMonth) / 1_000_000) *
+      CLOUDFLARE_RATES.overagePerMillionKvReads +
+    Math.max(0, (kvWrites - CLOUDFLARE_RATES.includedKvWritesPerMonth) / 1_000_000) *
+      CLOUDFLARE_RATES.overagePerMillionKvWrites;
+  const kvTotalMonthly = kvStorageOverageMonthly + kvOpsOverageMonthly;
 
   const writesOverageM = Math.max(
     0,
@@ -173,7 +220,12 @@ export function buildAdminCostsReport(
 
   const fixedMonthly = CLOUDFLARE_RATES.workersPaidBaseMonthly + CLOUDFLARE_RATES.domainMonthly;
   const cloudflareOverageMonthly =
-    storageOverageMonthly + writesOverageMonthly + readsOverageMonthly + reqsOverageMonthly;
+    storageOverageMonthly +
+    r2TotalMonthly +
+    kvTotalMonthly +
+    writesOverageMonthly +
+    readsOverageMonthly +
+    reqsOverageMonthly;
   const totalMonthly = fixedMonthly + cloudflareOverageMonthly + stripeMonthly;
   const totalAnnual = totalMonthly * 12;
 
@@ -202,7 +254,7 @@ export function buildAdminCostsReport(
       label: 'Cloudflare Workers Paid',
       category: 'fixed',
       usageLabel: 'Base subscription',
-      allowanceLabel: '10M reqs · 5 GB D1 · 50M writes · 25B reads',
+      allowanceLabel: '10M reqs · 5 GB D1 · 10 GB R2 · 1 GB KV',
       monthlyUsd: roundUsd(CLOUDFLARE_RATES.workersPaidBaseMonthly),
       annualUsd: roundUsd(CLOUDFLARE_RATES.workersPaidBaseMonthly * 12),
       isOverage: false,
@@ -219,14 +271,42 @@ export function buildAdminCostsReport(
     },
     {
       id: 'd1_storage',
-      label: 'D1 Database Storage (Main + Analytics)',
+      label: 'D1 Database Storage (Core + Analytics + Ops)',
       category: 'cloudflare',
-      usageLabel: `${formatGb(totalStorageGb)} (${formatGb(mainDbGb)} + ${formatGb(analyticsDbGb)})`,
+      usageLabel: `${formatGb(totalStorageGb)} (${formatGb(mainDbGb)} + ${formatGb(analyticsDbGb)}${opsDbGb > 0 ? ` + ${formatGb(opsDbGb)}` : ''})`,
       allowanceLabel: '5.00 GB included · $0.75/GB-mo overage',
       monthlyUsd: roundUsd(storageOverageMonthly),
       annualUsd: roundUsd(storageOverageMonthly * 12),
       isOverage: storageOverageMonthly > 0,
     },
+    ...(usage.r2ContentEstimatedBytes !== undefined
+      ? [
+          {
+            id: 'r2_storage',
+            label: 'R2 Article Bodies (wellspring-content)',
+            category: 'cloudflare' as const,
+            usageLabel: `${formatGb(r2StorageGb)} · ${formatCount(r2ClassAOps)}W / ${formatCount(r2ClassBOps)}R`,
+            allowanceLabel: '10 GB · 1M writes · 10M reads free ($0.015/GB-mo)',
+            monthlyUsd: roundUsd(r2TotalMonthly),
+            annualUsd: roundUsd(r2TotalMonthly * 12),
+            isOverage: r2TotalMonthly > 0,
+          },
+        ]
+      : []),
+    ...(usage.estKvReads30d !== undefined || usage.kvEstimatedBytes !== undefined
+      ? [
+          {
+            id: 'kv_cache',
+            label: 'KV Edge Cache (wellspring-cache)',
+            category: 'cloudflare' as const,
+            usageLabel: `${formatGb(kvStorageGb)} · ${formatCount(kvReads)}R / ${formatCount(kvWrites)}W`,
+            allowanceLabel: '1 GB · 10M reads · 1M writes included',
+            monthlyUsd: roundUsd(kvTotalMonthly),
+            annualUsd: roundUsd(kvTotalMonthly * 12),
+            isOverage: kvTotalMonthly > 0,
+          },
+        ]
+      : []),
     {
       id: 'd1_writes',
       label: 'D1 Rows Written (30d est.)',
@@ -297,7 +377,7 @@ export function buildAdminCostsReport(
     },
     {
       id: 'main_db_cap',
-      label: 'Main DB Hard Cap (wellspring-db · 10 GB)',
+      label: 'Core DB Hard Cap (wellspring-core · 10 GB)',
       used: Math.round(mainDbGb * 1000) / 1000,
       limit: CLOUDFLARE_RATES.d1PerDatabaseHardCapGb,
       unit: 'GB',
@@ -305,9 +385,26 @@ export function buildAdminCostsReport(
       severity: quotaSeverity(mainCapPct),
       note:
         mainCapPct >= 70
-          ? 'Consider offloading old article HTML bodies to Cloudflare R2 ($0.015/GB-mo)'
-          : `${usage.totalArticles.toLocaleString()} articles (~${Math.round(usage.avgArticleDiskBytes / 1024)} KB/article est.)`,
+          ? 'Consider splitting articles_fts into a dedicated search DB'
+          : `${usage.totalArticles.toLocaleString()} articles (~${Math.max(1, Math.round(usage.avgArticleDiskBytes / 1024))} KB/article metadata)`,
     },
+    ...(usage.r2ContentEstimatedBytes !== undefined
+      ? [
+          {
+            id: 'r2_storage_free',
+            label: 'R2 Free Storage Tier (wellspring-content · 10 GB)',
+            used: Math.round(r2StorageGb * 1000) / 1000,
+            limit: CLOUDFLARE_RATES.includedR2StorageGb,
+            unit: 'GB',
+            pct: Math.round(Math.min(100, (r2StorageGb / CLOUDFLARE_RATES.includedR2StorageGb) * 100) * 10) / 10,
+            severity: quotaSeverity(Math.min(100, (r2StorageGb / CLOUDFLARE_RATES.includedR2StorageGb) * 100)),
+            note:
+              r2StorageOverageGb > 0
+                ? `${r2StorageOverageGb.toFixed(2)} GB over free tier ($${r2StorageOverageMonthly.toFixed(2)}/mo · no hard cap)`
+                : `${(CLOUDFLARE_RATES.includedR2StorageGb - r2StorageGb).toFixed(2)} GB free headroom left (no hard cap)`,
+          },
+        ]
+      : []),
     {
       id: 'analytics_db_cap',
       label: 'Analytics DB Hard Cap (wellspring-analytics · 10 GB)',
@@ -390,11 +487,14 @@ export interface ScaleSimulationInput {
   proUsers: number;
   archiveMonths: number;
   avgArticleDiskBytes?: number;
+  avgArticleR2Bytes?: number;
 }
 
 /**
  * Projects monthly & annual Cloudflare + Stripe costs and margins for any
- * hypothetical user count, accounting for cross-user feed deduplication.
+ * hypothetical user count across the 5-binding architecture (wellspring-core,
+ * wellspring-analytics, wellspring-ops, R2 wellspring-content, KV wellspring-cache),
+ * accounting for cross-user feed deduplication.
  */
 export function simulateScaleEconomics(input: ScaleSimulationInput): AdminCostsReport {
   const freeUsers = Math.max(0, Math.round(input.freeUsers));
@@ -402,7 +502,9 @@ export function simulateScaleEconomics(input: ScaleSimulationInput): AdminCostsR
   const proUsers = Math.max(0, Math.round(input.proUsers));
   const totalUsers = freeUsers + plusUsers + proUsers;
   const archiveMonths = Math.max(1, Math.min(60, Math.round(input.archiveMonths)));
-  const avgArticleDiskBytes = Math.max(2_000, input.avgArticleDiskBytes ?? 10_500);
+  // Post-R2 split: ~1.2 KB D1 metadata + FTS5 per article, ~2.0 KB gzipped HTML body in R2
+  const avgArticleDiskBytes = Math.max(400, input.avgArticleDiskBytes ?? 1_200);
+  const avgArticleR2Bytes = Math.max(500, input.avgArticleR2Bytes ?? 2_000);
 
   // Deduplicated unique feeds grow sub-linearly because popular feeds overlap across users
   const rawFeedSubscriptions = freeUsers * 35 + plusUsers * 150 + proUsers * 450;
@@ -415,11 +517,22 @@ export function simulateScaleEconomics(input: ScaleSimulationInput): AdminCostsR
   const articlesLast30d = Math.round(uniqueFeeds * 0.9 * 30);
   const totalArticles = articlesLast30d * archiveMonths;
   const mainDbEstimatedBytes = totalArticles * avgArticleDiskBytes + totalUsers * 150_000;
+  const r2ContentEstimatedBytes = totalArticles * avgArticleR2Bytes;
+  const opsDbEstimatedBytes = Math.max(128 * 1024, Math.round(archiveMonths * 60 * 1024));
 
   // Telemetry: ~180 events/user/month (opens, dwell flushes, clicks, stars)
   const telemetryEvents30d = totalUsers * 180;
   const telemetryEventsTotal = telemetryEvents30d * archiveMonths;
   const analyticsDbEstimatedBytes = telemetryEventsTotal * 320;
+
+  // R2 ops: 1 Class A write per new article + occasional full-text extraction; Class B reads on edge cache misses
+  const estR2ClassAOps30d = articlesLast30d + Math.round(totalUsers * 8);
+  const estR2ClassBOps30d = Math.round(totalUsers * 120);
+
+  // KV cache: favicons + app_config + popular articles + public profiles
+  const kvEstimatedBytes = uniqueFeeds * 4_500 + totalUsers * 512;
+  const estKvReads30d = totalUsers * 250 + 3_000;
+  const estKvWrites30d = Math.round(uniqueFeeds * 1.2 + 4_500 + totalUsers * 2);
 
   const userArticlesUpdated30d = totalUsers * 450;
   const estD1Writes30d =
@@ -438,10 +551,18 @@ export function simulateScaleEconomics(input: ScaleSimulationInput): AdminCostsR
     articlesLast30d,
     mainDbEstimatedBytes,
     avgArticleDiskBytes,
+    avgArticleR2Bytes,
     userArticlesUpdated30d,
     telemetryEventsTotal,
     telemetryEvents30d,
     analyticsDbEstimatedBytes,
+    opsDbEstimatedBytes,
+    r2ContentEstimatedBytes,
+    estR2ClassAOps30d,
+    estR2ClassBOps30d,
+    kvEstimatedBytes,
+    estKvReads30d,
+    estKvWrites30d,
     estWorkerRequests30d,
     estD1Reads30d,
     estD1Writes30d,

@@ -20,10 +20,25 @@ import {
   type AdminFeedSummary,
   type AdminOverview,
   type AdminUserRow,
+  type SupportAttachment,
+  type SupportMatchedUser,
+  type SupportMessageItem,
+  type SupportTicketStatus,
+  type SupportTicketSummary,
 } from '../../shared/admin';
+import {
+  APP_CONFIG_REGISTRY,
+  getConfigDefinition,
+  parseStoredConfigValue,
+  validateConfigValue,
+  type AdminConfigItem,
+} from '../../shared/config';
 import type { AdminTelemetryOverview } from '../../shared/telemetry';
 import { buildAdminCostsReport } from '../../shared/costs';
 import { computeArticlePopularityScore, getUtcDayString } from '../telemetry';
+import { CACHE_KEYS, kvDelete } from '../cache';
+import { sendSupportReplyEmail } from '../email';
+import { buildReplySubject, ingestInboundEmail, parseMessageIdList } from '../support';
 
 export const adminRoutes = new Hono<AppContext>();
 
@@ -93,10 +108,9 @@ adminRoutes.get('/overview', async (c) => {
          COUNT(*) AS total,
          COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS last_24h,
          COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS last_7d,
-         COALESCE(SUM(CASE WHEN full_content_html IS NOT NULL THEN 1 ELSE 0 END), 0) AS extracted,
+         COALESCE(SUM(CASE WHEN has_full_content = 1 THEN 1 ELSE 0 END), 0) AS extracted,
          COALESCE(SUM(
-           LENGTH(COALESCE(content_html, '')) +
-           LENGTH(COALESCE(full_content_html, '')) +
+           COALESCE(content_bytes, 0) +
            LENGTH(COALESCE(summary, '')) +
            LENGTH(title)
          ), 0) AS text_bytes,
@@ -186,8 +200,7 @@ adminRoutes.get('/overview', async (c) => {
          (SELECT COUNT(*) FROM subscriptions s WHERE s.feed_id = f.id) AS subscriber_count,
          COUNT(a.id) AS article_count,
          COALESCE(SUM(
-           LENGTH(COALESCE(a.content_html, '')) +
-           LENGTH(COALESCE(a.full_content_html, '')) +
+           COALESCE(a.content_bytes, 0) +
            LENGTH(COALESCE(a.summary, '')) +
            LENGTH(a.title)
          ), 0) AS text_bytes
@@ -332,6 +345,8 @@ adminRoutes.get('/users', async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT
        u.id, u.email, u.username, u.is_admin, u.plan, u.plan_status, u.plan_expires_at, u.discount_percent, u.created_at,
+       COALESCE(u.last_login_at, (SELECT MAX(se2.created_at) FROM sessions se2 WHERE se2.user_id = u.id)) AS last_login_at,
+       u.last_active_at,
        (SELECT COUNT(*) FROM subscriptions s WHERE s.user_id = u.id) AS feeds_count,
        (SELECT COUNT(*) FROM folders fl WHERE fl.user_id = u.id) AS folders_count,
        (SELECT COUNT(*) FROM tags t WHERE t.user_id = u.id) AS tags_count,
@@ -355,6 +370,8 @@ adminRoutes.get('/users', async (c) => {
       plan_expires_at: number | null;
       discount_percent: number | null;
       created_at: number;
+      last_login_at: number | null;
+      last_active_at: number | null;
       feeds_count: number;
       folders_count: number;
       tags_count: number;
@@ -374,6 +391,8 @@ adminRoutes.get('/users', async (c) => {
     planExpiresAt: r.plan_expires_at,
     discountPercent: normalizeDiscountPercent(r.discount_percent),
     createdAt: r.created_at,
+    lastLoginAt: r.last_login_at !== null && r.last_login_at !== undefined ? Number(r.last_login_at) : null,
+    lastActiveAt: r.last_active_at !== null && r.last_active_at !== undefined ? Number(r.last_active_at) : null,
     feedsCount: Number(r.feeds_count || 0),
     foldersCount: Number(r.folders_count || 0),
     tagsCount: Number(r.tags_count || 0),
@@ -577,7 +596,7 @@ adminRoutes.patch('/users/:id', async (c) => {
       summary = `Updated ${changedKinds.join(', ')} for ${existing.email}`;
     }
 
-    await recordAdminAudit(c.env.DB, {
+    await recordAdminAudit(c.env.OPS_DB, {
       actor,
       action,
       targetType: 'user',
@@ -600,7 +619,7 @@ adminRoutes.post('/users/:id/revoke-sessions', async (c) => {
     .first<{ id: string; email: string }>();
   const delRes = await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId).run();
   const revokedCount = Number(delRes.meta?.changes ?? 0);
-  await recordAdminAudit(c.env.DB, {
+  await recordAdminAudit(c.env.OPS_DB, {
     actor,
     action: 'user.sessions_revoked',
     targetType: 'user',
@@ -625,7 +644,7 @@ adminRoutes.delete('/users/:id', async (c) => {
     return c.json({ error: 'User not found' }, 404);
   }
   await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(targetId).run();
-  await recordAdminAudit(c.env.DB, {
+  await recordAdminAudit(c.env.OPS_DB, {
     actor,
     action: 'user.deleted',
     targetType: 'user',
@@ -646,8 +665,11 @@ adminRoutes.post('/feeds/:id/refresh', async (c) => {
   const actor = c.get('user');
   const feedId = c.req.param('id');
   try {
-    const result = await refreshFeedById(c.env.DB, feedId, true);
-    await recordAdminAudit(c.env.DB, {
+    const result = await refreshFeedById(c.env.DB, feedId, {
+      force: true,
+      contentBucket: c.env.CONTENT_BUCKET,
+    });
+    await recordAdminAudit(c.env.OPS_DB, {
       actor,
       action: 'feed.force_refreshed',
       targetType: 'feed',
@@ -671,8 +693,11 @@ adminRoutes.post('/feeds/:id/refresh', async (c) => {
 
 adminRoutes.post('/maintenance/cron', async (c) => {
   const actor = c.get('user');
-  await Promise.all([refreshStaleFeedsForCron(c.env.DB, 25), runCronMaintenance(c.env.DB)]);
-  await recordAdminAudit(c.env.DB, {
+  await Promise.all([
+    refreshStaleFeedsForCron(c.env.DB, 25, c.env.CONTENT_BUCKET),
+    runCronMaintenance(c.env.DB),
+  ]);
+  await recordAdminAudit(c.env.OPS_DB, {
     actor,
     action: 'maintenance.cron_run',
     targetType: 'system',
@@ -686,7 +711,7 @@ adminRoutes.post('/maintenance/cron', async (c) => {
 adminRoutes.post('/maintenance/sessions', async (c) => {
   const actor = c.get('user');
   await runCronMaintenance(c.env.DB);
-  await recordAdminAudit(c.env.DB, {
+  await recordAdminAudit(c.env.OPS_DB, {
     actor,
     action: 'maintenance.sessions_pruned',
     targetType: 'system',
@@ -705,7 +730,7 @@ adminRoutes.get('/audit', async (c) => {
   const where: string[] = [];
   const binds: unknown[] = [];
 
-  if (targetType === 'user' || targetType === 'feed' || targetType === 'system') {
+  if (targetType === 'user' || targetType === 'feed' || targetType === 'system' || targetType === 'config') {
     where.push('target_type = ?');
     binds.push(targetType);
   }
@@ -720,7 +745,7 @@ adminRoutes.get('/audit', async (c) => {
   const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
   binds.push(limit);
 
-  const { results } = await c.env.DB.prepare(
+  const { results } = await c.env.OPS_DB.prepare(
     `SELECT id, actor_user_id, actor_email, action, target_type, target_id, target_label, summary, details_json, created_at
      FROM admin_audit_logs
      ${whereSql}
@@ -750,7 +775,7 @@ adminRoutes.get('/audit', async (c) => {
     for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
       const chunkIds = rows.slice(i, i + CHUNK_SIZE).map((r) => r.id);
       const placeholders = chunkIds.map(() => '?').join(',');
-      const noteRes = await c.env.DB.prepare(
+      const noteRes = await c.env.OPS_DB.prepare(
         `SELECT id, audit_log_id, author_user_id, author_email, note, created_at
          FROM admin_audit_notes
          WHERE audit_log_id IN (${placeholders})
@@ -821,7 +846,7 @@ adminRoutes.post('/audit/:id/notes', async (c) => {
     return c.json({ error: `Note must be ${MAX_AUDIT_NOTE_LENGTH} characters or fewer` }, 400);
   }
 
-  const existing = await c.env.DB.prepare('SELECT id FROM admin_audit_logs WHERE id = ?')
+  const existing = await c.env.OPS_DB.prepare('SELECT id FROM admin_audit_logs WHERE id = ?')
     .bind(auditLogId)
     .first<{ id: string }>();
   if (!existing) {
@@ -830,7 +855,7 @@ adminRoutes.post('/audit/:id/notes', async (c) => {
 
   const id = generateId();
   const createdAt = Date.now();
-  await c.env.DB.prepare(
+  await c.env.OPS_DB.prepare(
     `INSERT INTO admin_audit_notes (id, audit_log_id, author_user_id, author_email, note, created_at)
      VALUES (?, ?, ?, ?, ?, ?)`
   )
@@ -847,6 +872,184 @@ adminRoutes.post('/audit/:id/notes', async (c) => {
   };
 
   return c.json({ note }, 201);
+});
+
+adminRoutes.get('/config', async (c) => {
+  const { results } = await c.env.OPS_DB.prepare(
+    'SELECT key, value_json, updated_by_email, updated_at FROM app_config'
+  ).all<{
+    key: string;
+    value_json: string;
+    updated_by_email: string | null;
+    updated_at: number;
+  }>();
+
+  const overrides = new Map<
+    string,
+    { value_json: string; updated_by_email: string | null; updated_at: number }
+  >();
+  for (const row of results ?? []) {
+    overrides.set(row.key, row);
+  }
+
+  const items: AdminConfigItem[] = APP_CONFIG_REGISTRY.map((def) => {
+    const row = overrides.get(def.key);
+    const value = row ? parseStoredConfigValue(def, row.value_json) : def.defaultValue;
+    return {
+      key: def.key,
+      type: def.type,
+      label: def.label,
+      description: def.description,
+      category: def.category,
+      defaultValue: def.defaultValue,
+      value,
+      isOverridden: Boolean(row),
+      min: 'min' in def ? def.min : undefined,
+      max: 'max' in def ? def.max : undefined,
+      maxLength: 'maxLength' in def ? def.maxLength : undefined,
+      updatedAt: row?.updated_at ?? null,
+      updatedByEmail: row?.updated_by_email ?? null,
+    };
+  });
+
+  return c.json({ items });
+});
+
+adminRoutes.patch('/config/:key', async (c) => {
+  const actor = c.get('user');
+  const key = decodeURIComponent(c.req.param('key'));
+  const def = getConfigDefinition(key);
+  if (!def) {
+    return c.json({ error: `Unknown config key: ${key}` }, 404);
+  }
+
+  const body = await c.req
+    .json<{ value?: unknown; reset?: boolean }>()
+    .catch(() => ({} as { value?: unknown; reset?: boolean }));
+
+  const existingRow = await c.env.OPS_DB.prepare(
+    'SELECT value_json, updated_by_email, updated_at FROM app_config WHERE key = ?'
+  )
+    .bind(key)
+    .first<{ value_json: string; updated_by_email: string | null; updated_at: number }>();
+
+  const prevValue = existingRow ? parseStoredConfigValue(def, existingRow.value_json) : def.defaultValue;
+
+  if (body.reset === true) {
+    await c.env.OPS_DB.prepare('DELETE FROM app_config WHERE key = ?').bind(key).run();
+    await kvDelete(c.env.CACHE_KV, CACHE_KEYS.appConfig);
+
+    if (existingRow) {
+      await recordAdminAudit(c.env.OPS_DB, {
+        actor,
+        action: 'config.reset',
+        targetType: 'config',
+        targetId: key,
+        targetLabel: key,
+        summary: `Reset config ${key} to default (${JSON.stringify(def.defaultValue)})`,
+        details: { value: { from: prevValue, to: def.defaultValue } },
+      });
+    }
+
+    const item: AdminConfigItem = {
+      key: def.key,
+      type: def.type,
+      label: def.label,
+      description: def.description,
+      category: def.category,
+      defaultValue: def.defaultValue,
+      value: def.defaultValue,
+      isOverridden: false,
+      min: def.min,
+      max: def.max,
+      maxLength: def.maxLength,
+      updatedAt: null,
+      updatedByEmail: null,
+    };
+    return c.json({ item });
+  }
+
+  const validation = validateConfigValue(def, body.value);
+  if (!validation.ok) {
+    return c.json({ error: validation.error }, 400);
+  }
+
+  const nextValue = validation.value;
+  const now = Date.now();
+
+  if (nextValue === def.defaultValue) {
+    await c.env.OPS_DB.prepare('DELETE FROM app_config WHERE key = ?').bind(key).run();
+    await kvDelete(c.env.CACHE_KV, CACHE_KEYS.appConfig);
+    if (prevValue !== nextValue || existingRow) {
+      await recordAdminAudit(c.env.OPS_DB, {
+        actor,
+        action: 'config.reset',
+        targetType: 'config',
+        targetId: key,
+        targetLabel: key,
+        summary: `Reset config ${key} to default (${JSON.stringify(def.defaultValue)})`,
+        details: { value: { from: prevValue, to: nextValue } },
+      });
+    }
+    const item: AdminConfigItem = {
+      key: def.key,
+      type: def.type,
+      label: def.label,
+      description: def.description,
+      category: def.category,
+      defaultValue: def.defaultValue,
+      value: def.defaultValue,
+      isOverridden: false,
+      min: def.min,
+      max: def.max,
+      maxLength: def.maxLength,
+      updatedAt: null,
+      updatedByEmail: null,
+    };
+    return c.json({ item });
+  }
+
+  await c.env.OPS_DB.prepare(
+    `INSERT INTO app_config (key, value_json, updated_by_user_id, updated_by_email, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       value_json = excluded.value_json,
+       updated_by_user_id = excluded.updated_by_user_id,
+       updated_by_email = excluded.updated_by_email,
+       updated_at = excluded.updated_at`
+  )
+    .bind(key, JSON.stringify(nextValue), actor.id, actor.email, now)
+    .run();
+  await kvDelete(c.env.CACHE_KV, CACHE_KEYS.appConfig);
+
+  if (prevValue !== nextValue) {
+    await recordAdminAudit(c.env.OPS_DB, {
+      actor,
+      action: 'config.updated',
+      targetType: 'config',
+      targetId: key,
+      targetLabel: key,
+      summary: `Updated config ${key}: ${JSON.stringify(prevValue)} → ${JSON.stringify(nextValue)}`,
+      details: { value: { from: prevValue, to: nextValue } },
+    });
+  }
+
+  const item: AdminConfigItem = {
+    key: def.key,
+    type: def.type,
+    label: def.label,
+    description: def.description,
+    category: def.category,
+    defaultValue: def.defaultValue,
+    value: nextValue,
+    isOverridden: true,
+    min: def.min,
+    max: def.max,
+    maxLength: def.maxLength,
+    updatedAt: now,
+    updatedByEmail: actor.email,
+  };
+  return c.json({ item });
 });
 
 adminRoutes.get('/telemetry', async (c) => {
@@ -991,7 +1194,7 @@ adminRoutes.get('/telemetry', async (c) => {
     const res = await c.env.DB.prepare(
       `SELECT a.id, a.title, a.url, a.published_at, f.title AS feed_title
        FROM articles a JOIN feeds f ON f.id = a.feed_id
-       WHERE a.id IN (${ph})`
+       WHERE a.id IN (${ph}) AND COALESCE(f.kind, 'rss') = 'rss'`
     )
       .bind(...ids)
       .all<{ id: string; title: string; url: string; published_at: number; feed_title: string }>();
@@ -1011,7 +1214,7 @@ adminRoutes.get('/telemetry', async (c) => {
     const res = await c.env.DB.prepare(
       `SELECT f.id, f.title, f.url AS feed_url, COUNT(s.id) AS subscriber_count
        FROM feeds f LEFT JOIN subscriptions s ON s.feed_id = f.id
-       WHERE f.id IN (${ph})
+       WHERE f.id IN (${ph}) AND COALESCE(f.kind, 'rss') = 'rss'
        GROUP BY f.id`
     )
       .bind(...ids)
@@ -1097,7 +1300,7 @@ adminRoutes.get('/costs', async (c) => {
   const now = Date.now();
   const cutoff30d = now - 30 * 86_400_000;
 
-  const [usersRes, mainStatsRow, subRowStats, analyticsStatsRow] = await Promise.all([
+  const [usersRes, mainStatsRow, subRowStats, analyticsStatsRow, opsStatsRow] = await Promise.all([
     c.env.DB.prepare('SELECT plan, plan_status, plan_expires_at, discount_percent FROM users').all<{
       plan: string | null;
       plan_status: string | null;
@@ -1111,10 +1314,9 @@ adminRoutes.get('/costs', async (c) => {
          SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS articles_30d,
          COALESCE(SUM(
            LENGTH(COALESCE(title, '')) +
-           LENGTH(COALESCE(summary, '')) +
-           LENGTH(COALESCE(content_html, '')) +
-           LENGTH(COALESCE(full_content_html, ''))
-         ), 0) AS article_text_bytes
+           LENGTH(COALESCE(summary, ''))
+         ), 0) AS article_meta_bytes,
+         COALESCE(SUM(COALESCE(content_bytes, 0)), 0) AS r2_content_bytes
        FROM articles`
     )
       .bind(cutoff30d)
@@ -1122,7 +1324,8 @@ adminRoutes.get('/costs', async (c) => {
         total_feeds: number;
         total_articles: number;
         articles_30d: number;
-        article_text_bytes: number;
+        article_meta_bytes: number;
+        r2_content_bytes: number;
       }>(),
     c.env.DB.prepare(
       `SELECT
@@ -1155,6 +1358,18 @@ adminRoutes.get('/costs', async (c) => {
             aue_rows: number;
             fed_rows: number;
           }>()
+      : Promise.resolve(null),
+    c.env.OPS_DB
+      ? c.env.OPS_DB.prepare(
+          `SELECT
+             (SELECT COUNT(*) FROM admin_audit_logs) AS audit_logs,
+             (SELECT COUNT(*) FROM admin_audit_notes) AS audit_notes,
+             (SELECT COUNT(*) FROM app_config) AS config_rows`
+        ).first<{
+          audit_logs: number;
+          audit_notes: number;
+          config_rows: number;
+        }>()
       : Promise.resolve(null),
   ]);
 
@@ -1190,18 +1405,26 @@ adminRoutes.get('/costs', async (c) => {
   const totalFeeds = Number(mainStatsRow?.total_feeds || 0);
   const totalArticles = Number(mainStatsRow?.total_articles || 0);
   const articlesLast30d = Number(mainStatsRow?.articles_30d || 0);
-  const articleTextBytes = Number(mainStatsRow?.article_text_bytes || 0);
+  const articleMetaBytes = Number(mainStatsRow?.article_meta_bytes || 0);
+  const r2ContentEstimatedBytes = Number(mainStatsRow?.r2_content_bytes || 0);
   const totalSubs = Number(subRowStats?.total_subs || 0);
   const totalUa = Number(subRowStats?.total_ua || 0);
   const activeUsers30d = Math.max(Number(subRowStats?.active_users_30d || 0), Math.min(totalUsers, 1));
   const userArticlesUpdated30d = Number(subRowStats?.ua_updated_30d || 0);
 
-  // Calibrated against actual SQLite file size: ~1.22x raw article text (B-tree + FTS5) + metadata rows
+  // Core D1 stores article metadata + FTS5 (title/summary/author); HTML bodies live compressed in R2
   const mainDbEstimatedBytes = Math.round(
-    articleTextBytes * 1.22 + totalArticles * 280 + totalFeeds * 600 + totalSubs * 220 + totalUa * 140
+    articleMetaBytes * 1.45 + totalArticles * 280 + totalFeeds * 600 + totalSubs * 220 + totalUa * 140
+  );
+  const opsDbEstimatedBytes = Math.round(
+    Number(opsStatsRow?.audit_logs || 0) * 520 +
+      Number(opsStatsRow?.audit_notes || 0) * 240 +
+      Number(opsStatsRow?.config_rows || 0) * 180
   );
   const avgArticleDiskBytes =
-    totalArticles > 0 ? Math.round(mainDbEstimatedBytes / totalArticles) : 10_500;
+    totalArticles > 0 ? Math.round(mainDbEstimatedBytes / totalArticles) : 650;
+  const avgArticleR2Bytes =
+    totalArticles > 0 ? Math.round(r2ContentEstimatedBytes / totalArticles) : 2_000;
 
   const telemetryEventsTotal = Number(analyticsStatsRow?.events_total || 0);
   const telemetryEvents30d = Number(analyticsStatsRow?.events_30d || 0);
@@ -1212,7 +1435,7 @@ adminRoutes.get('/costs', async (c) => {
       Number(analyticsStatsRow?.fed_rows || 0) * 160
   );
 
-  // Estimate monthly Worker requests & D1 row reads/writes from observed 30d activity + cron schedule
+  // Estimate monthly Worker requests, KV cache ops, & D1 row reads/writes from observed 30d activity + cron schedule
   const cronInvocations30d = 288 * 30; // */5 * * * *
   const estFeedFetches30d = Math.min(totalFeeds * 48 * 30, cronInvocations30d * 25);
   const estUserApiReqs30d = Math.max(activeUsers30d * 600, telemetryEvents30d * 3 + userArticlesUpdated30d * 2);
@@ -1222,6 +1445,11 @@ adminRoutes.get('/costs', async (c) => {
   const estD1Writes30d =
     articlesLast30d * 6 + userArticlesUpdated30d + telemetryEvents30d * 4 + estFeedFetches30d;
   const estD1Reads30d = estWorkerRequests30d * 500 + estFeedFetches30d * 20;
+
+  // KV edge cache: favicons (~4.5 KB each), app_config, popular articles (10m TTL), and public profiles
+  const kvEstimatedBytes = totalFeeds * 4_500 + totalUsers * 512;
+  const estKvReads30d = activeUsers30d * 250 + 3_000;
+  const estKvWrites30d = Math.round(totalFeeds * 1.2 + 4_500 + activeUsers30d * 2);
 
   const report = buildAdminCostsReport(
     {
@@ -1238,10 +1466,18 @@ adminRoutes.get('/costs', async (c) => {
       articlesLast30d,
       mainDbEstimatedBytes,
       avgArticleDiskBytes,
+      avgArticleR2Bytes,
       userArticlesUpdated30d,
       telemetryEventsTotal,
       telemetryEvents30d,
       analyticsDbEstimatedBytes,
+      opsDbEstimatedBytes,
+      r2ContentEstimatedBytes,
+      estR2ClassAOps30d: articlesLast30d,
+      estR2ClassBOps30d: Math.max(telemetryEvents30d * 2, activeUsers30d * 180),
+      kvEstimatedBytes,
+      estKvReads30d,
+      estKvWrites30d,
       estWorkerRequests30d,
       estD1Reads30d,
       estD1Writes30d,
@@ -1250,4 +1486,588 @@ adminRoutes.get('/costs', async (c) => {
   );
 
   return c.json(report);
+});
+
+// ---------------------------------------------------------------------------
+// Support Email Intake & Two-Way Replies (stored in dedicated OPS_DB)
+// ---------------------------------------------------------------------------
+
+function normalizeTicketStatus(raw: string | null | undefined): SupportTicketStatus {
+  if (raw === 'pending' || raw === 'closed') return raw;
+  return 'open';
+}
+
+function mapSupportTicketRow(r: {
+  id: string;
+  ticket_number: number;
+  sender_email: string;
+  sender_name: string | null;
+  recipient_email: string;
+  subject: string;
+  status: string;
+  source: string;
+  matched_user_id: string | null;
+  unread_count: number;
+  message_count: number;
+  last_message_preview: string | null;
+  last_message_at: number;
+  created_at: number;
+  updated_at: number;
+}): SupportTicketSummary {
+  return {
+    id: r.id,
+    ticketNumber: Number(r.ticket_number),
+    senderEmail: r.sender_email,
+    senderName: r.sender_name ?? null,
+    recipientEmail: r.recipient_email,
+    subject: r.subject,
+    status: normalizeTicketStatus(r.status),
+    source: r.source === 'web' ? 'web' : 'email',
+    matchedUserId: r.matched_user_id ?? null,
+    unreadCount: Number(r.unread_count || 0),
+    messageCount: Number(r.message_count || 0),
+    lastMessagePreview: r.last_message_preview ?? null,
+    lastMessageAt: Number(r.last_message_at),
+    createdAt: Number(r.created_at),
+    updatedAt: Number(r.updated_at),
+  };
+}
+
+function mapSupportMessageRow(r: {
+  id: string;
+  ticket_id: string;
+  direction: string;
+  sender_email: string;
+  sender_name: string | null;
+  recipient_email: string | null;
+  subject: string | null;
+  body_text: string;
+  email_message_id: string | null;
+  in_reply_to: string | null;
+  attachments_json: string | null;
+  delivery_status: string | null;
+  created_at: number;
+}): SupportMessageItem {
+  let attachments: SupportAttachment[] = [];
+  if (r.attachments_json) {
+    try {
+      const parsed = JSON.parse(r.attachments_json);
+      if (Array.isArray(parsed)) attachments = parsed as SupportAttachment[];
+    } catch {
+      attachments = [];
+    }
+  }
+  const direction =
+    r.direction === 'outbound' || r.direction === 'note' ? r.direction : 'inbound';
+  return {
+    id: r.id,
+    ticketId: r.ticket_id,
+    direction,
+    senderEmail: r.sender_email,
+    senderName: r.sender_name ?? null,
+    recipientEmail: r.recipient_email ?? null,
+    subject: r.subject ?? null,
+    bodyText: r.body_text,
+    emailMessageId: r.email_message_id ?? null,
+    inReplyTo: r.in_reply_to ?? null,
+    attachments,
+    deliveryStatus: r.delivery_status ?? null,
+    createdAt: Number(r.created_at),
+  };
+}
+
+adminRoutes.get('/support', async (c) => {
+  const statusParam = (c.req.query('status') || 'all').trim().toLowerCase();
+  const q = (c.req.query('q') || '').trim().toLowerCase();
+
+  const where: string[] = [];
+  const binds: unknown[] = [];
+
+  if (statusParam === 'open' || statusParam === 'pending' || statusParam === 'closed') {
+    where.push('status = ?');
+    binds.push(statusParam);
+  }
+  if (q) {
+    const pattern = `%${q}%`;
+    const numericQuery = q.replace(/^#/, '');
+    if (/^\d+$/.test(numericQuery)) {
+      where.push(
+        '(ticket_number = ? OR LOWER(sender_email) LIKE ? OR LOWER(COALESCE(sender_name, \'\')) LIKE ? OR LOWER(subject) LIKE ? OR LOWER(COALESCE(last_message_preview, \'\')) LIKE ?)'
+      );
+      binds.push(Number(numericQuery), pattern, pattern, pattern, pattern);
+    } else {
+      where.push(
+        '(LOWER(sender_email) LIKE ? OR LOWER(COALESCE(sender_name, \'\')) LIKE ? OR LOWER(subject) LIKE ? OR LOWER(COALESCE(last_message_preview, \'\')) LIKE ?)'
+      );
+      binds.push(pattern, pattern, pattern, pattern);
+    }
+  }
+
+  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+
+  const [ticketsRes, countsRow] = await Promise.all([
+    c.env.OPS_DB.prepare(
+      `SELECT id, ticket_number, sender_email, sender_name, recipient_email, subject, status, source,
+              matched_user_id, unread_count, message_count, last_message_preview, last_message_at,
+              created_at, updated_at
+       FROM support_tickets
+       ${whereSql}
+       ORDER BY last_message_at DESC
+       LIMIT 150`
+    )
+      .bind(...binds)
+      .all<Parameters<typeof mapSupportTicketRow>[0]>(),
+    c.env.OPS_DB.prepare(
+      `SELECT
+         SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_count,
+         SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+         SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_count,
+         SUM(CASE WHEN unread_count > 0 THEN 1 ELSE 0 END) AS unread_count
+       FROM support_tickets`
+    ).first<{
+      open_count: number | null;
+      pending_count: number | null;
+      closed_count: number | null;
+      unread_count: number | null;
+    }>(),
+  ]);
+
+  return c.json({
+    tickets: (ticketsRes.results ?? []).map(mapSupportTicketRow),
+    counts: {
+      open: Number(countsRow?.open_count || 0),
+      pending: Number(countsRow?.pending_count || 0),
+      closed: Number(countsRow?.closed_count || 0),
+      unread: Number(countsRow?.unread_count || 0),
+    },
+    supportEmail: (c.env.SUPPORT_EMAIL || 'support@wellspring.app').trim(),
+  });
+});
+
+adminRoutes.get('/support/:id', async (c) => {
+  const ticketId = c.req.param('id');
+  const ticketRow = await c.env.OPS_DB.prepare(
+    `SELECT id, ticket_number, sender_email, sender_name, recipient_email, subject, status, source,
+            matched_user_id, unread_count, message_count, last_message_preview, last_message_at,
+            created_at, updated_at
+     FROM support_tickets
+     WHERE id = ?`
+  )
+    .bind(ticketId)
+    .first<Parameters<typeof mapSupportTicketRow>[0]>();
+
+  if (!ticketRow) {
+    return c.json({ error: 'Support ticket not found' }, 404);
+  }
+
+  // Clear unread badge when an admin opens the ticket
+  if (Number(ticketRow.unread_count || 0) > 0) {
+    await c.env.OPS_DB.prepare('UPDATE support_tickets SET unread_count = 0 WHERE id = ?')
+      .bind(ticketId)
+      .run();
+    ticketRow.unread_count = 0;
+  }
+
+  const [messagesRes, matchedUserRow] = await Promise.all([
+    c.env.OPS_DB.prepare(
+      `SELECT id, ticket_id, direction, sender_email, sender_name, recipient_email, subject,
+              body_text, email_message_id, in_reply_to, attachments_json, delivery_status, created_at
+       FROM support_messages
+       WHERE ticket_id = ?
+       ORDER BY created_at ASC`
+    )
+      .bind(ticketId)
+      .all<Parameters<typeof mapSupportMessageRow>[0]>(),
+    c.env.DB.prepare(
+      `SELECT u.id, u.email, u.username, u.plan, u.plan_status, u.discount_percent, u.last_login_at, u.created_at,
+              (SELECT COUNT(*) FROM subscriptions s WHERE s.user_id = u.id) AS feeds_count
+       FROM users u
+       WHERE u.id = ? OR LOWER(u.email) = ?
+       LIMIT 1`
+    )
+      .bind(ticketRow.matched_user_id ?? '', ticketRow.sender_email.toLowerCase())
+      .first<{
+        id: string;
+        email: string;
+        username: string;
+        plan: string;
+        plan_status: string;
+        discount_percent: number | null;
+        last_login_at: number | null;
+        created_at: number;
+        feeds_count: number;
+      }>(),
+  ]);
+
+  const matchedUser: SupportMatchedUser | null = matchedUserRow
+    ? {
+        id: matchedUserRow.id,
+        email: matchedUserRow.email,
+        username: matchedUserRow.username,
+        plan: normalizePlanTier(matchedUserRow.plan),
+        planStatus: normalizePlanStatus(matchedUserRow.plan_status),
+        discountPercent: normalizeDiscountPercent(matchedUserRow.discount_percent),
+        feedsCount: Number(matchedUserRow.feeds_count || 0),
+        lastLoginAt:
+          matchedUserRow.last_login_at !== null && matchedUserRow.last_login_at !== undefined
+            ? Number(matchedUserRow.last_login_at)
+            : null,
+        createdAt: Number(matchedUserRow.created_at),
+      }
+    : null;
+
+  return c.json({
+    ticket: mapSupportTicketRow(ticketRow),
+    messages: (messagesRes.results ?? []).map(mapSupportMessageRow),
+    matchedUser,
+  });
+});
+
+adminRoutes.post('/support/:id/reply', async (c) => {
+  const actor = c.get('user');
+  const ticketId = c.req.param('id');
+  const body = await c.req
+    .json<{ bodyText?: string; statusAfter?: SupportTicketStatus }>()
+    .catch(() => ({} as { bodyText?: string; statusAfter?: SupportTicketStatus }));
+
+  const replyText = (body.bodyText || '').trim();
+  if (!replyText) {
+    return c.json({ error: 'Reply message cannot be empty.' }, 400);
+  }
+  if (replyText.length > 20_000) {
+    return c.json({ error: 'Reply message is too long.' }, 400);
+  }
+
+  const ticketRow = await c.env.OPS_DB.prepare(
+    `SELECT id, ticket_number, sender_email, recipient_email, subject, status
+     FROM support_tickets WHERE id = ?`
+  )
+    .bind(ticketId)
+    .first<{
+      id: string;
+      ticket_number: number;
+      sender_email: string;
+      recipient_email: string;
+      subject: string;
+      status: string;
+    }>();
+
+  if (!ticketRow) {
+    return c.json({ error: 'Support ticket not found' }, 404);
+  }
+
+  // Gather prior RFC 2822 Message-IDs in this thread for proper email client threading
+  const priorMsgs = await c.env.OPS_DB.prepare(
+    `SELECT email_message_id, references_header
+     FROM support_messages
+     WHERE ticket_id = ? AND direction IN ('inbound', 'outbound') AND email_message_id IS NOT NULL
+     ORDER BY created_at ASC`
+  )
+    .bind(ticketId)
+    .all<{ email_message_id: string | null; references_header: string | null }>();
+
+  const refList: string[] = [];
+  let latestMsgId: string | null = null;
+  for (const m of priorMsgs.results ?? []) {
+    for (const id of parseMessageIdList(m.references_header, m.email_message_id)) {
+      if (!refList.includes(id)) refList.push(id);
+    }
+    if (m.email_message_id) latestMsgId = m.email_message_id;
+  }
+
+  const replySubject = buildReplySubject(ticketRow.subject, Number(ticketRow.ticket_number));
+  const supportEmail = (
+    c.env.SUPPORT_EMAIL ||
+    ticketRow.recipient_email ||
+    'support@wellspring.app'
+  ).trim();
+
+  const sendResult = await sendSupportReplyEmail(c.env, {
+    to: ticketRow.sender_email,
+    fromEmail: supportEmail,
+    subject: replySubject,
+    bodyText: replyText,
+    ticketNumber: Number(ticketRow.ticket_number),
+    inReplyTo: latestMsgId,
+    references: refList.length > 0 ? refList.slice(-10).join(' ') : latestMsgId,
+  });
+
+  const now = Date.now();
+  const msgId = generateId();
+  const domain = supportEmail.split('@')[1] || 'wellspring.app';
+  const storedMessageId = sendResult.messageId
+    ? sendResult.messageId.startsWith('<')
+      ? sendResult.messageId
+      : `<${sendResult.messageId}>`
+    : `<wellspring-${msgId}@${domain}>`;
+
+  const nextStatus: SupportTicketStatus =
+    body.statusAfter === 'open' || body.statusAfter === 'pending' || body.statusAfter === 'closed'
+      ? body.statusAfter
+      : 'pending';
+  const deliveryStatus = sendResult.sent
+    ? 'sent'
+    : sendResult.devLogged
+    ? 'dev_logged'
+    : 'send_failed';
+
+  const preview =
+    replyText.replace(/\s+/g, ' ').length > 180
+      ? `${replyText.replace(/\s+/g, ' ').slice(0, 177)}…`
+      : replyText.replace(/\s+/g, ' ');
+
+  await c.env.OPS_DB.batch([
+    c.env.OPS_DB.prepare(
+      `INSERT INTO support_messages
+         (id, ticket_id, direction, sender_email, sender_name, recipient_email, subject,
+          body_text, body_html, email_message_id, in_reply_to, references_header,
+          attachments_json, delivery_status, created_at)
+       VALUES (?, ?, 'outbound', ?, ?, ?, ?, ?, NULL, ?, ?, ?, '[]', ?, ?)`
+    ).bind(
+      msgId,
+      ticketId,
+      supportEmail,
+      actor.username || 'Wellspring Support',
+      ticketRow.sender_email,
+      replySubject,
+      replyText,
+      storedMessageId,
+      latestMsgId,
+      refList.length > 0 ? refList.slice(-10).join(' ') : latestMsgId,
+      deliveryStatus,
+      now
+    ),
+    c.env.OPS_DB.prepare(
+      `UPDATE support_tickets
+       SET status = ?,
+           unread_count = 0,
+           message_count = message_count + 1,
+           last_message_preview = ?,
+           last_message_at = ?,
+           updated_at = ?
+       WHERE id = ?`
+    ).bind(nextStatus, preview, now, now, ticketId),
+  ]);
+
+  await recordAdminAudit(c.env.OPS_DB, {
+    actor,
+    action: 'support.replied',
+    targetType: 'support',
+    targetId: ticketId,
+    targetLabel: `#${ticketRow.ticket_number} · ${ticketRow.sender_email}`,
+    summary: `Replied to ticket #${ticketRow.ticket_number} (${ticketRow.sender_email})`,
+    details: {
+      status: { from: ticketRow.status, to: nextStatus },
+      delivery: deliveryStatus,
+    },
+  });
+
+  const message: SupportMessageItem = {
+    id: msgId,
+    ticketId,
+    direction: 'outbound',
+    senderEmail: supportEmail,
+    senderName: actor.username || 'Wellspring Support',
+    recipientEmail: ticketRow.sender_email,
+    subject: replySubject,
+    bodyText: replyText,
+    emailMessageId: storedMessageId,
+    inReplyTo: latestMsgId,
+    attachments: [],
+    deliveryStatus,
+    createdAt: now,
+  };
+
+  return c.json(
+    {
+      message,
+      delivered: sendResult.sent,
+      devLogged: sendResult.devLogged,
+      status: nextStatus,
+    },
+    201
+  );
+});
+
+adminRoutes.post('/support/:id/notes', async (c) => {
+  const actor = c.get('user');
+  const ticketId = c.req.param('id');
+  const body = await c.req
+    .json<{ bodyText?: string }>()
+    .catch(() => ({} as { bodyText?: string }));
+
+  const noteText = (body.bodyText || '').trim();
+  if (!noteText) {
+    return c.json({ error: 'Internal note cannot be empty.' }, 400);
+  }
+  if (noteText.length > 10_000) {
+    return c.json({ error: 'Internal note is too long.' }, 400);
+  }
+
+  const ticketRow = await c.env.OPS_DB.prepare(
+    'SELECT id, ticket_number, sender_email FROM support_tickets WHERE id = ?'
+  )
+    .bind(ticketId)
+    .first<{ id: string; ticket_number: number; sender_email: string }>();
+
+  if (!ticketRow) {
+    return c.json({ error: 'Support ticket not found' }, 404);
+  }
+
+  const now = Date.now();
+  const msgId = generateId();
+
+  await c.env.OPS_DB.batch([
+    c.env.OPS_DB.prepare(
+      `INSERT INTO support_messages
+         (id, ticket_id, direction, sender_email, sender_name, recipient_email, subject,
+          body_text, body_html, email_message_id, in_reply_to, references_header,
+          attachments_json, delivery_status, created_at)
+       VALUES (?, ?, 'note', ?, ?, NULL, NULL, ?, NULL, NULL, NULL, NULL, '[]', 'internal', ?)`
+    ).bind(msgId, ticketId, actor.email, actor.username, noteText, now),
+    c.env.OPS_DB.prepare('UPDATE support_tickets SET updated_at = ? WHERE id = ?').bind(now, ticketId),
+  ]);
+
+  await recordAdminAudit(c.env.OPS_DB, {
+    actor,
+    action: 'support.note_added',
+    targetType: 'support',
+    targetId: ticketId,
+    targetLabel: `#${ticketRow.ticket_number} · ${ticketRow.sender_email}`,
+    summary: `Added internal note to ticket #${ticketRow.ticket_number}`,
+  });
+
+  const message: SupportMessageItem = {
+    id: msgId,
+    ticketId,
+    direction: 'note',
+    senderEmail: actor.email,
+    senderName: actor.username,
+    recipientEmail: null,
+    subject: null,
+    bodyText: noteText,
+    emailMessageId: null,
+    inReplyTo: null,
+    attachments: [],
+    deliveryStatus: 'internal',
+    createdAt: now,
+  };
+
+  return c.json({ message }, 201);
+});
+
+adminRoutes.patch('/support/:id', async (c) => {
+  const actor = c.get('user');
+  const ticketId = c.req.param('id');
+  const body = await c.req
+    .json<{ status?: SupportTicketStatus }>()
+    .catch(() => ({} as { status?: SupportTicketStatus }));
+
+  if (body.status !== 'open' && body.status !== 'pending' && body.status !== 'closed') {
+    return c.json({ error: 'Status must be open, pending, or closed.' }, 400);
+  }
+
+  const existing = await c.env.OPS_DB.prepare(
+    'SELECT id, ticket_number, sender_email, status FROM support_tickets WHERE id = ?'
+  )
+    .bind(ticketId)
+    .first<{ id: string; ticket_number: number; sender_email: string; status: string }>();
+
+  if (!existing) {
+    return c.json({ error: 'Support ticket not found' }, 404);
+  }
+
+  const now = Date.now();
+  await c.env.OPS_DB.prepare('UPDATE support_tickets SET status = ?, updated_at = ? WHERE id = ?')
+    .bind(body.status, now, ticketId)
+    .run();
+
+  if (existing.status !== body.status) {
+    await recordAdminAudit(c.env.OPS_DB, {
+      actor,
+      action: 'support.status_updated',
+      targetType: 'support',
+      targetId: ticketId,
+      targetLabel: `#${existing.ticket_number} · ${existing.sender_email}`,
+      summary: `Changed ticket #${existing.ticket_number} status ${existing.status} → ${body.status}`,
+      details: { status: { from: existing.status, to: body.status } },
+    });
+  }
+
+  return c.json({ ok: true, status: body.status });
+});
+
+adminRoutes.post('/support/simulate', async (c) => {
+  const body = await c.req
+    .json<{
+      fromEmail?: string;
+      fromName?: string;
+      subject?: string;
+      bodyText?: string;
+      inReplyTo?: string;
+    }>()
+    .catch(
+      () =>
+        ({} as {
+          fromEmail?: string;
+          fromName?: string;
+          subject?: string;
+          bodyText?: string;
+          inReplyTo?: string;
+        })
+    );
+
+  const fromEmail = (body.fromEmail || '').trim().toLowerCase();
+  const subject = (body.subject || '').trim();
+  const bodyText = (body.bodyText || '').trim();
+  if (!fromEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEmail)) {
+    return c.json({ error: 'Valid sender email is required.' }, 400);
+  }
+  if (!subject || !bodyText) {
+    return c.json({ error: 'Subject and message body are required.' }, 400);
+  }
+
+  const toEmail = (c.env.SUPPORT_EMAIL || 'support@wellspring.app').trim();
+  const msgIdHeader = `<sim-${generateId()}@example.com>`;
+  const fromHeader = body.fromName?.trim()
+    ? `${body.fromName.trim()} <${fromEmail}>`
+    : fromEmail;
+
+  const mimeLines = [
+    `From: ${fromHeader}`,
+    `To: ${toEmail}`,
+    `Subject: ${subject}`,
+    `Message-ID: ${msgIdHeader}`,
+    ...(body.inReplyTo?.trim()
+      ? [`In-Reply-To: ${body.inReplyTo.trim()}`, `References: ${body.inReplyTo.trim()}`]
+      : []),
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    bodyText,
+  ];
+  const rawBytes = new TextEncoder().encode(mimeLines.join('\r\n'));
+  const rawStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(rawBytes);
+      controller.close();
+    },
+  });
+
+  const headers = new Headers({
+    subject,
+    'message-id': msgIdHeader,
+    ...(body.inReplyTo?.trim()
+      ? { 'in-reply-to': body.inReplyTo.trim(), references: body.inReplyTo.trim() }
+      : {}),
+  });
+
+  const result = await ingestInboundEmail(c.env, {
+    from: fromEmail,
+    to: toEmail,
+    headers,
+    raw: rawStream,
+    rawSize: rawBytes.byteLength,
+  });
+
+  return c.json(result, 201);
 });

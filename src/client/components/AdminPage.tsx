@@ -9,12 +9,14 @@ import {
   DollarSign,
   ExternalLink,
   FileText,
+  Inbox,
   KeyRound,
   Loader2,
   MessageSquarePlus,
   MousePointerClick,
   Play,
   RefreshCw,
+  RotateCcw,
   Rss,
   Search,
   Shield,
@@ -33,12 +35,14 @@ import {
   type AdminOverview,
   type AdminUserRow,
 } from '../../shared/admin';
+import type { AdminConfigItem } from '../../shared/config';
 import { simulateScaleEconomics, type AdminCostsReport } from '../../shared/costs';
 import type { AdminTelemetryOverview } from '../../shared/telemetry';
 import type { PlanTier, User } from '../../shared/types';
 import { api } from '../api';
 import { formatRelativeTime } from '../utils/format';
 import { buildAdminUrl, parseAdminTab, type AdminTab } from '../utils/router';
+import { AdminSupportPanel } from './AdminSupportPanel';
 
 interface AdminPageProps {
   user: User;
@@ -121,6 +125,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [loadingAudit, setLoadingAudit] = useState(false);
   const [auditQuery, setAuditQuery] = useState('');
   const [auditTargetFilter, setAuditTargetFilter] = useState<string>('');
+  const [configItems, setConfigItems] = useState<AdminConfigItem[]>([]);
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [configQuery, setConfigQuery] = useState('');
+  const [configCategoryFilter, setConfigCategoryFilter] = useState<string>('');
+  const [configDrafts, setConfigDrafts] = useState<Record<string, string>>({});
+  const [savingConfigKey, setSavingConfigKey] = useState<string | null>(null);
+  const [supportOpenCount, setSupportOpenCount] = useState<number | undefined>(undefined);
+  const [supportRefreshSignal, setSupportRefreshSignal] = useState(0);
   const [openNoteEntryId, setOpenNoteEntryId] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [savingNoteEntryId, setSavingNoteEntryId] = useState<string | null>(null);
@@ -203,14 +215,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         plusUsers: simPlus,
         proUsers: simPro,
         archiveMonths: simMonths,
-        avgArticleDiskBytes: costsData?.usage.avgArticleDiskBytes ?? 10_500,
+        avgArticleDiskBytes: costsData?.usage.avgArticleDiskBytes ?? 1_200,
+        avgArticleR2Bytes: costsData?.usage.avgArticleR2Bytes ?? 2_000,
       }),
-    [simFree, simPlus, simPro, simMonths, costsData?.usage.avgArticleDiskBytes]
+    [simFree, simPlus, simPro, simMonths, costsData?.usage.avgArticleDiskBytes, costsData?.usage.avgArticleR2Bytes]
   );
 
   useEffect(() => {
     if (!user.isAdmin) return;
     void loadOverview();
+    void api
+      .getAdminSupportTickets({ status: 'open' })
+      .then((res) => setSupportOpenCount(res.counts.open))
+      .catch(() => {});
   }, [user.isAdmin, loadOverview]);
 
   useEffect(() => {
@@ -258,6 +275,63 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }, 180);
     return () => window.clearTimeout(timer);
   }, [user.isAdmin, tab, auditQuery, auditTargetFilter, loadAuditLogs]);
+
+  const loadConfig = useCallback(async () => {
+    if (!user.isAdmin) return;
+    setLoadingConfig(true);
+    try {
+      const res = await api.getAdminConfig();
+      setConfigItems(res.items);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load config');
+    } finally {
+      setLoadingConfig(false);
+    }
+  }, [user.isAdmin, onToast]);
+
+  useEffect(() => {
+    if (!user.isAdmin || tab !== 'config') return;
+    void loadConfig();
+  }, [user.isAdmin, tab, loadConfig]);
+
+  const handleSaveConfigValue = async (
+    item: AdminConfigItem,
+    nextValue: boolean | number | string
+  ) => {
+    setSavingConfigKey(item.key);
+    try {
+      const { item: updated } = await api.updateAdminConfig(item.key, { value: nextValue });
+      setConfigItems((prev) => prev.map((c) => (c.key === item.key ? updated : c)));
+      setConfigDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[item.key];
+        return copy;
+      });
+      onToast(`Updated ${item.key}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to update config');
+    } finally {
+      setSavingConfigKey(null);
+    }
+  };
+
+  const handleResetConfig = async (item: AdminConfigItem) => {
+    setSavingConfigKey(item.key);
+    try {
+      const { item: updated } = await api.updateAdminConfig(item.key, { reset: true });
+      setConfigItems((prev) => prev.map((c) => (c.key === item.key ? updated : c)));
+      setConfigDrafts((prev) => {
+        const copy = { ...prev };
+        delete copy[item.key];
+        return copy;
+      });
+      onToast(`Reset ${item.key} to default`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to reset config');
+    } finally {
+      setSavingConfigKey(null);
+    }
+  };
 
   const handleAddAuditNote = async (entryId: string) => {
     const trimmed = noteDraft.trim();
@@ -507,7 +581,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           borderColor: 'var(--border)',
         }}
       >
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-[1920px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className="w-7 h-7 rounded-md flex items-center justify-center text-white shrink-0"
@@ -533,6 +607,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 if (tab === 'users') void loadUsers();
                 if (tab === 'telemetry') void loadTelemetry();
                 if (tab === 'costs') void loadCosts();
+                if (tab === 'config') void loadConfig();
+                if (tab === 'support') setSupportRefreshSignal((n) => n + 1);
                 if (tab === 'audit') void loadAuditLogs();
               }}
               disabled={loadingOverview}
@@ -556,7 +632,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         </div>
 
         {/* Navigation tabs */}
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex items-center gap-5 border-t text-xs font-medium overflow-x-auto" style={{ borderColor: 'var(--border)' }}>
+        <div className="max-w-[1920px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 flex items-center gap-5 border-t text-xs font-medium overflow-x-auto" style={{ borderColor: 'var(--border)' }}>
           {(
             [
               { id: 'overview', label: 'Overview', Icon: Database },
@@ -578,6 +654,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 id: 'costs',
                 label: 'Costs & Margins',
                 Icon: DollarSign,
+              },
+              {
+                id: 'config',
+                label: 'Config',
+                Icon: SlidersHorizontal,
+              },
+              {
+                id: 'support',
+                label: 'Support',
+                Icon: Inbox,
+                count: supportOpenCount,
               },
               {
                 id: 'audit',
@@ -621,7 +708,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      <main className="max-w-[1920px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-10 py-6 sm:py-8 space-y-6">
         {error && (
           <div
             className="px-4 py-3 rounded-lg border text-xs"
@@ -635,6 +722,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
           </div>
         )}
 
+        <div key={tab} className="view-transition-enter space-y-6">
         {/* OVERVIEW TAB */}
         {tab === 'overview' && (
           <>
@@ -876,7 +964,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         {tab === 'users' && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row gap-2.5 sm:items-center justify-between">
-              <div className="relative flex-1 max-w-sm">
+              <div className="relative flex-1 max-w-md">
                 <Search
                   className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   style={{ color: 'var(--text-muted)' }}
@@ -933,6 +1021,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <th className="py-2.5 px-3 font-semibold">Plan</th>
                       <th className="py-2.5 px-3 font-semibold">Usage</th>
                       <th className="py-2.5 px-3 font-semibold">Sessions</th>
+                      <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Last Login</th>
                       <th className="py-2.5 px-3 font-semibold">Joined</th>
                       <th className="py-2.5 px-3 font-semibold">Discount</th>
                       <th className="py-2.5 px-4 font-semibold text-right">Actions</th>
@@ -941,14 +1030,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <tbody className="divide-y" style={{ borderColor: 'var(--border)' }}>
                     {loadingUsers ? (
                       <tr>
-                        <td colSpan={7} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        <td colSpan={8} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                           <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" />
                           Loading users…
                         </td>
                       </tr>
                     ) : users.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        <td colSpan={8} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                           No users match your filter.
                         </td>
                       </tr>
@@ -1009,6 +1098,34 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                             <td className="py-3 px-3 tabular-nums">
                               {u.activeSessions}
+                            </td>
+
+                            <td
+                              className="py-3 px-3 tabular-nums whitespace-nowrap"
+                              title={
+                                u.lastLoginAt
+                                  ? `Last signed in: ${new Date(u.lastLoginAt).toLocaleString()}${
+                                      u.lastActiveAt
+                                        ? `\nLast active: ${new Date(u.lastActiveAt).toLocaleString()}`
+                                        : ''
+                                    }`
+                                  : 'Never signed in'
+                              }
+                            >
+                              {u.lastLoginAt ? (
+                                <>
+                                  <div style={{ color: 'var(--text-primary)' }}>
+                                    {formatRelativeTime(u.lastLoginAt)}
+                                  </div>
+                                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                    {u.lastActiveAt && u.lastActiveAt - u.lastLoginAt > 60_000
+                                      ? `Active ${formatRelativeTime(u.lastActiveAt)}`
+                                      : formatDate(u.lastLoginAt)}
+                                  </div>
+                                </>
+                              ) : (
+                                <span style={{ color: 'var(--text-muted)' }}>Never</span>
+                              )}
                             </td>
 
                             <td className="py-3 px-3 tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -1125,6 +1242,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
             </div>
 
+            <div
+              className={
+                overview.backedOffFeeds && overview.backedOffFeeds.length > 0
+                  ? 'grid grid-cols-1 xl:grid-cols-2 gap-6 items-start'
+                  : 'space-y-6'
+              }
+            >
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -1262,6 +1386,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 </div>
               </div>
             )}
+            </div>
           </div>
         )}
 
@@ -1343,6 +1468,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   </div>
                 </div>
 
+                {/* Top Articles & Top Feeds side-by-side on wide monitors */}
+                <div className="grid grid-cols-1 2xl:grid-cols-2 gap-6 items-start">
                 {/* Top Articles (7d) */}
                 <div
                   className="rounded-xl border overflow-hidden"
@@ -1382,7 +1509,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               className="border-t hover:bg-[var(--bg-hover)]/40"
                               style={{ borderColor: 'var(--border)' }}
                             >
-                              <td className="py-2.5 px-4 max-w-md">
+                              <td className="py-2.5 px-4 max-w-xs xl:max-w-md 2xl:max-w-[280px]">
                                 <a
                                   href={art.url}
                                   target="_blank"
@@ -1458,7 +1585,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                               className="border-t hover:bg-[var(--bg-hover)]/40"
                               style={{ borderColor: 'var(--border)' }}
                             >
-                              <td className="py-2.5 px-4 max-w-md">
+                              <td className="py-2.5 px-4 max-w-xs xl:max-w-md 2xl:max-w-[280px]">
                                 <div className="font-medium truncate">{f.title}</div>
                                 <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
                                   {f.feedUrl}
@@ -1481,6 +1608,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </div>
                   )}
                 </div>
+                </div>
               </>
             ) : null}
           </div>
@@ -1492,7 +1620,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             {loadingCosts && !costsData ? (
               <div className="py-16 flex items-center justify-center gap-2 text-sm" style={{ color: 'var(--text-muted)' }}>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Measuring Cloudflare Workers, D1 &amp; billing costs…</span>
+                <span>Measuring Cloudflare Workers, D1, R2, KV &amp; billing costs…</span>
               </div>
             ) : costsData ? (
               <>
@@ -1598,14 +1726,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </div>
                     <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       {costsData.usage.totalUsers} users · ~
-                      {(costsData.usage.avgArticleDiskBytes / 1024).toFixed(1)} KB/article
+                      {(costsData.usage.avgArticleDiskBytes / 1024).toFixed(1)} KB D1 +{' '}
+                      {((costsData.usage.avgArticleR2Bytes ?? 0) / 1024).toFixed(1)} KB R2/article
                     </div>
                   </div>
                 </div>
 
+                {/* Itemized Cost Breakdown + Quotas side-by-side on wide monitors */}
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
                 {/* Itemized Resource Cost Breakdown */}
                 <div
-                  className="rounded-xl border overflow-hidden"
+                  className="xl:col-span-7 rounded-xl border overflow-hidden"
                   style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
                 >
                   <div
@@ -1614,7 +1745,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   >
                     <h2 className="text-sm font-semibold">Itemized Resource Cost Breakdown</h2>
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Live estimates from wellspring-db &amp; wellspring-analytics at Cloudflare Workers Paid rates
+                      Live estimates from wellspring-core, wellspring-analytics, wellspring-ops, R2 &amp; KV at Cloudflare Workers Paid rates
                     </span>
                   </div>
                   <div className="overflow-x-auto">
@@ -1700,7 +1831,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
 
                 {/* Cloudflare Quota & Database Cap Meters */}
                 <div
-                  className="rounded-xl border p-4 sm:p-5 space-y-4"
+                  className="xl:col-span-5 rounded-xl border p-4 sm:p-5 space-y-4"
                   style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -1709,7 +1840,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       Each D1 database has a 10 GB max limit
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2 gap-3.5">
                     {costsData.quotas.map((q) => {
                       const barColor =
                         q.severity === 'danger'
@@ -1748,6 +1879,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       );
                     })}
                   </div>
+                </div>
                 </div>
 
                 {/* Interactive What-If Scale & Margin Simulator */}
@@ -1788,8 +1920,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-4 sm:p-5 space-y-5">
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-4 sm:p-5 grid grid-cols-1 xl:grid-cols-12 gap-5 items-center">
+                    <div className="xl:col-span-5 grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 gap-3">
                       <label className="block space-y-1 text-xs">
                         <span style={{ color: 'var(--text-muted)' }}>Free users ($0)</span>
                         <input
@@ -1859,7 +1991,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     </div>
 
                     <div
-                      className="grid grid-cols-2 lg:grid-cols-5 gap-3 p-3.5 rounded-lg border text-xs"
+                      className="xl:col-span-7 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 p-3.5 rounded-lg border text-xs"
                       style={{ backgroundColor: 'var(--bg-chrome)', borderColor: 'var(--border)' }}
                     >
                       <div>
@@ -1910,7 +2042,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         </div>
                       </div>
                       <div>
-                        <div style={{ color: 'var(--text-muted)' }}>Est. Main DB Size</div>
+                        <div style={{ color: 'var(--text-muted)' }}>Est. Core DB + R2</div>
                         <div
                           className="mt-1 text-base font-semibold tabular-nums"
                           style={{
@@ -1921,11 +2053,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                           }}
                         >
                           {(simulatedCosts.usage.mainDbEstimatedBytes / 1024 ** 3).toFixed(2)} GB
+                          <span className="text-xs font-normal ml-1" style={{ color: 'var(--text-muted)' }}>
+                            D1
+                          </span>
                         </div>
-                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          R2: {((simulatedCosts.usage.r2ContentEstimatedBytes ?? 0) / 1024 ** 3).toFixed(2)} GB ·{' '}
                           {simulatedCosts.usage.mainDbEstimatedBytes > 10 * 1024 ** 3
-                            ? 'Exceeds 10 GB D1 cap — offload HTML to R2'
-                            : 'Within 10 GB single-D1 cap'}
+                            ? 'Exceeds 10 GB cap — split articles_fts'
+                            : 'Within 10 GB Core D1 cap'}
                         </div>
                       </div>
                     </div>
@@ -1934,6 +2070,349 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </>
             ) : null}
           </div>
+        )}
+
+        {/* CONFIG TAB */}
+        {tab === 'config' && (() => {
+          const categories = Array.from(new Set(configItems.map((i) => i.category)));
+          const q = configQuery.trim().toLowerCase();
+          const filtered = configItems.filter((item) => {
+            if (configCategoryFilter && item.category !== configCategoryFilter) return false;
+            if (!q) return true;
+            return (
+              item.key.toLowerCase().includes(q) ||
+              item.label.toLowerCase().includes(q) ||
+              item.description.toLowerCase().includes(q) ||
+              item.category.toLowerCase().includes(q)
+            );
+          });
+
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Runtime Configuration</h2>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Code-defined settings and feature flags (boolean, integer, float, string). Overrides persist in D1 and log to the Audit Trail.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs sm:w-72"
+                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
+                  >
+                    <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                    <input
+                      type="text"
+                      value={configQuery}
+                      onChange={(e) => setConfigQuery(e.target.value)}
+                      placeholder="Filter by key, name, description…"
+                      className="flex-1 bg-transparent outline-none min-w-0"
+                      style={{ color: 'var(--text-primary)' }}
+                    />
+                  </div>
+                  <select
+                    value={configCategoryFilter}
+                    onChange={(e) => setConfigCategoryFilter(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-md border text-xs font-medium outline-none cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <option value="">All categories</option>
+                    {categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {loadingConfig && configItems.length === 0 ? (
+                <div
+                  className="rounded-xl border py-12 text-center text-xs"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                >
+                  <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" />
+                  Loading config…
+                </div>
+              ) : filtered.length === 0 ? (
+                <div
+                  className="rounded-xl border py-12 px-6 text-center text-xs"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+                >
+                  No config settings match your filter.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
+                  {filtered.map((item) => {
+                      const isSaving = savingConfigKey === item.key;
+                      const rawDraft =
+                        configDrafts[item.key] !== undefined
+                          ? configDrafts[item.key]
+                          : String(item.value);
+
+                      let isValid = true;
+                      let parsedValue: boolean | number | string = rawDraft;
+                      let validationHint = '';
+
+                      if (item.type === 'integer') {
+                        const num = Number(rawDraft);
+                        if (rawDraft.trim() === '' || !Number.isFinite(num) || !Number.isInteger(num)) {
+                          isValid = false;
+                          validationHint = 'Must be an integer';
+                        } else if (item.min !== undefined && num < item.min) {
+                          isValid = false;
+                          validationHint = `Min ${item.min}`;
+                        } else if (item.max !== undefined && num > item.max) {
+                          isValid = false;
+                          validationHint = `Max ${item.max}`;
+                        } else {
+                          parsedValue = num;
+                        }
+                      } else if (item.type === 'float') {
+                        const num = Number(rawDraft);
+                        if (rawDraft.trim() === '' || !Number.isFinite(num)) {
+                          isValid = false;
+                          validationHint = 'Must be a number';
+                        } else if (item.min !== undefined && num < item.min) {
+                          isValid = false;
+                          validationHint = `Min ${item.min}`;
+                        } else if (item.max !== undefined && num > item.max) {
+                          isValid = false;
+                          validationHint = `Max ${item.max}`;
+                        } else {
+                          parsedValue = num;
+                        }
+                      } else if (item.type === 'string') {
+                        if (item.maxLength !== undefined && rawDraft.length > item.maxLength) {
+                          isValid = false;
+                          validationHint = `Max ${item.maxLength} chars`;
+                        } else {
+                          parsedValue = rawDraft;
+                        }
+                      }
+
+                      const isDirty =
+                        item.type !== 'boolean' &&
+                        configDrafts[item.key] !== undefined &&
+                        (!isValid || parsedValue !== item.value);
+
+                      return (
+                        <div
+                          key={item.key}
+                          className="rounded-xl border p-4 flex flex-col md:flex-row md:items-center justify-between gap-3.5 text-xs"
+                          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                        >
+                          <div className="min-w-0 space-y-1 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-[13px]" style={{ color: 'var(--text-primary)' }}>
+                                {item.label}
+                              </span>
+                              <code
+                                className="px-1.5 py-0.5 rounded text-[10.5px] font-mono"
+                                style={{
+                                  backgroundColor: 'var(--bg-chrome)',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                {item.key}
+                              </code>
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wide"
+                                style={{
+                                  backgroundColor: 'var(--bg-chrome)',
+                                  color: 'var(--text-muted)',
+                                }}
+                              >
+                                {item.type}
+                              </span>
+                              {item.isOverridden && (
+                                <span
+                                  className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: 'var(--accent-subtle)',
+                                    color: 'var(--accent)',
+                                  }}
+                                >
+                                  Overridden
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                              {item.description}
+                            </p>
+
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              <span>
+                                Default:{' '}
+                                <span className="font-mono">
+                                  {item.type === 'string'
+                                    ? item.defaultValue === ''
+                                      ? '(empty)'
+                                      : JSON.stringify(item.defaultValue)
+                                    : String(item.defaultValue)}
+                                </span>
+                              </span>
+                              {(item.min !== undefined || item.max !== undefined) && (
+                                <>
+                                  <span>·</span>
+                                  <span>
+                                    Range: {item.min ?? '−∞'} to {item.max ?? '∞'}
+                                  </span>
+                                </>
+                              )}
+                              {item.updatedAt && item.updatedByEmail && (
+                                <>
+                                  <span>·</span>
+                                  <span title={new Date(item.updatedAt).toLocaleString()}>
+                                    Updated {formatRelativeTime(item.updatedAt)} by {item.updatedByEmail}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0 md:justify-end">
+                            {item.type === 'boolean' ? (
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={Boolean(item.value)}
+                                disabled={isSaving}
+                                onClick={() => void handleSaveConfigValue(item, !Boolean(item.value))}
+                                className="touch-action-btn inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs font-medium cursor-pointer disabled:opacity-50"
+                                style={{
+                                  backgroundColor: item.value ? 'var(--accent-subtle)' : 'var(--bg-canvas)',
+                                  borderColor: item.value ? 'var(--accent)' : 'var(--border-strong)',
+                                  color: item.value ? 'var(--accent)' : 'var(--text-secondary)',
+                                }}
+                              >
+                                <span
+                                  className="relative inline-flex h-4 w-7 items-center rounded-full transition-colors"
+                                  style={{
+                                    backgroundColor: item.value ? 'var(--accent)' : 'var(--border-strong)',
+                                  }}
+                                >
+                                  <span
+                                    className="inline-block h-3 w-3 transform rounded-full bg-white transition-transform"
+                                    style={{
+                                      transform: item.value ? 'translateX(14px)' : 'translateX(2px)',
+                                    }}
+                                  />
+                                </span>
+                                <span className="font-mono text-[11px] w-9 text-left">
+                                  {item.value ? 'true' : 'false'}
+                                </span>
+                              </button>
+                            ) : (
+                              <div className="flex flex-col items-end gap-1 w-full md:w-auto">
+                                <div className="flex items-center gap-1.5 w-full md:w-auto">
+                                  <input
+                                    type={item.type === 'string' ? 'text' : 'number'}
+                                    step={item.type === 'integer' ? 1 : item.type === 'float' ? 'any' : undefined}
+                                    min={item.min}
+                                    max={item.max}
+                                    maxLength={item.maxLength}
+                                    disabled={isSaving}
+                                    value={rawDraft}
+                                    aria-label={item.label}
+                                    onChange={(e) =>
+                                      setConfigDrafts((prev) => ({
+                                        ...prev,
+                                        [item.key]: e.target.value,
+                                      }))
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' && isDirty && isValid) {
+                                        e.preventDefault();
+                                        void handleSaveConfigValue(item, parsedValue);
+                                      } else if (e.key === 'Escape') {
+                                        setConfigDrafts((prev) => {
+                                          const copy = { ...prev };
+                                          delete copy[item.key];
+                                          return copy;
+                                        });
+                                      }
+                                    }}
+                                    className={`min-h-9 md:min-h-0 px-2.5 py-1.5 rounded-md border text-xs outline-none ${
+                                      item.type === 'string'
+                                        ? 'flex-1 md:w-64'
+                                        : 'w-28 text-right tabular-nums'
+                                    }`}
+                                    style={{
+                                      backgroundColor: 'var(--bg-canvas)',
+                                      borderColor: !isValid
+                                        ? 'var(--danger)'
+                                        : isDirty
+                                        ? 'var(--accent)'
+                                        : 'var(--border-strong)',
+                                      color: 'var(--text-primary)',
+                                    }}
+                                  />
+                                  {isDirty && (
+                                    <button
+                                      type="button"
+                                      disabled={!isValid || isSaving}
+                                      onClick={() => void handleSaveConfigValue(item, parsedValue)}
+                                      className="touch-action-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-white cursor-pointer disabled:opacity-40"
+                                      style={{ backgroundColor: 'var(--accent)' }}
+                                    >
+                                      {isSaving && <Loader2 className="w-3 h-3 animate-spin" />}
+                                      <span>Save</span>
+                                    </button>
+                                  )}
+                                </div>
+                                {!isValid && validationHint && (
+                                  <span className="text-[11px]" style={{ color: 'var(--danger)' }}>
+                                    {validationHint}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            {item.isOverridden && (
+                              <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() => void handleResetConfig(item)}
+                                title="Reset to code default"
+                                aria-label={`Reset ${item.key} to default`}
+                                className="touch-icon-btn p-1.5 rounded-md border hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-40"
+                                style={{
+                                  borderColor: 'var(--border-strong)',
+                                  color: 'var(--text-muted)',
+                                }}
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+            </div>
+          );
+        })()}
+
+        {/* SUPPORT INBOX TAB */}
+        {tab === 'support' && (
+          <AdminSupportPanel
+            refreshSignal={supportRefreshSignal}
+            onCountsChange={(counts) => setSupportOpenCount(counts.open)}
+            onInspectUserEmail={(email) => {
+              setUserQuery(email);
+              setPlanFilter('');
+              selectTab('users');
+            }}
+            onToast={onToast}
+          />
         )}
 
         {/* AUDIT TRAIL TAB */}
@@ -1948,7 +2427,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               </div>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <div
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs sm:w-64"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs sm:w-72"
                   style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
                 >
                   <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
@@ -1974,6 +2453,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <option value="">All categories</option>
                   <option value="user">Users</option>
                   <option value="feed">Feeds</option>
+                  <option value="config">Config</option>
+                  <option value="support">Support</option>
                   <option value="system">System</option>
                 </select>
               </div>
@@ -1993,242 +2474,284 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   No admin actions recorded yet matching your filter.
                 </div>
               ) : (
-                <div className="divide-y" style={{ borderColor: 'var(--border)' }}>
-                  {auditLogs.map((entry) => {
-                    const isDanger = entry.action === 'user.deleted' || entry.action === 'user.sessions_revoked';
-                    const isUserChange = entry.targetType === 'user' && !isDanger;
-                    const detailPairs = Object.entries(entry.details || {});
-                    const notes = entry.notes ?? [];
-                    const isComposerOpen = openNoteEntryId === entry.id;
-                    const isSavingNote = savingNoteEntryId === entry.id;
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[960px] border-collapse text-left text-xs">
+                    <thead>
+                      <tr
+                        className="border-b uppercase tracking-wider text-[11px]"
+                        style={{
+                          backgroundColor: 'var(--bg-chrome)',
+                          borderColor: 'var(--border)',
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        <th className="py-2.5 px-4 font-semibold whitespace-nowrap">When</th>
+                        <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Action</th>
+                        <th className="py-2.5 px-3 font-semibold">Summary</th>
+                        <th className="py-2.5 px-3 font-semibold">Details</th>
+                        <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Actor</th>
+                        <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Target</th>
+                        <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {auditLogs.map((entry) => {
+                        const isDanger = entry.action === 'user.deleted' || entry.action === 'user.sessions_revoked';
+                        const isUserChange = entry.targetType === 'user' && !isDanger;
+                        const detailPairs = Object.entries(entry.details || {});
+                        const notes = entry.notes ?? [];
+                        const isComposerOpen = openNoteEntryId === entry.id;
+                        const isSavingNote = savingNoteEntryId === entry.id;
+                        const hasSubRow = notes.length > 0 || isComposerOpen;
 
-                    return (
-                      <div key={entry.id} className="p-3.5 sm:px-4 space-y-2.5 text-xs">
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className="px-1.5 py-0.5 rounded font-mono text-[10.5px] font-medium shrink-0"
-                                style={{
-                                  backgroundColor: isDanger
-                                    ? 'rgba(220, 38, 38, 0.1)'
-                                    : isUserChange
-                                    ? 'var(--accent-subtle)'
-                                    : 'var(--bg-chrome)',
-                                  color: isDanger
-                                    ? 'var(--danger)'
-                                    : isUserChange
-                                    ? 'var(--accent)'
-                                    : 'var(--text-secondary)',
-                                }}
-                              >
-                                {entry.action}
-                              </span>
-                              <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                                {entry.summary}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              <span>by {entry.actorEmail}</span>
-                              {entry.targetLabel && (
-                                <>
-                                  <span>·</span>
-                                  <span className="truncate max-w-[260px]">target: {entry.targetLabel}</span>
-                                </>
-                              )}
-                            </div>
-
-                            {detailPairs.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                                {detailPairs.map(([key, val]) => {
-                                  const formatted =
-                                    val &&
-                                    typeof val === 'object' &&
-                                    'from' in (val as Record<string, unknown>) &&
-                                    'to' in (val as Record<string, unknown>)
-                                      ? `${key}: ${String((val as Record<string, unknown>).from)} → ${String((val as Record<string, unknown>).to)}`
-                                      : `${key}: ${typeof val === 'object' ? JSON.stringify(val) : String(val)}`;
-                                  return (
-                                    <span
-                                      key={key}
-                                      className="px-1.5 py-0.5 rounded text-[10.5px] font-mono"
-                                      style={{
-                                        backgroundColor: 'var(--bg-chrome)',
-                                        color: 'var(--text-secondary)',
-                                      }}
-                                    >
-                                      {formatted}
-                                    </span>
-                                  );
-                                })}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
-                            <div
-                              className="text-[11px] tabular-nums sm:text-right"
-                              style={{ color: 'var(--text-muted)' }}
-                              title={new Date(entry.createdAt).toLocaleString()}
+                        return (
+                          <React.Fragment key={entry.id}>
+                            <tr
+                              className="border-t align-top hover:bg-[var(--bg-hover)]/40"
+                              style={{ borderColor: 'var(--border)' }}
                             >
-                              <div>{formatRelativeTime(entry.createdAt)}</div>
-                              <div className="text-[10px] opacity-80">
-                                {new Date(entry.createdAt).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isComposerOpen) {
-                                  setOpenNoteEntryId(null);
-                                  setNoteDraft('');
-                                } else {
-                                  setOpenNoteEntryId(entry.id);
-                                  setNoteDraft('');
-                                }
-                              }}
-                              className="touch-action-btn inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
-                              style={{
-                                backgroundColor: isComposerOpen ? 'var(--accent-subtle)' : 'var(--bg-surface)',
-                                borderColor: isComposerOpen ? 'var(--accent)' : 'var(--border-strong)',
-                                color: isComposerOpen ? 'var(--accent)' : 'var(--text-secondary)',
-                              }}
-                            >
-                              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
-                              <span>Add note</span>
-                              {notes.length > 0 && (
-                                <span className="opacity-75 tabular-nums">({notes.length})</span>
-                              )}
-                            </button>
-                          </div>
-                        </div>
-
-                        {notes.length > 0 && (
-                          <div
-                            className="pl-3 border-l-2 space-y-2"
-                            style={{ borderColor: 'var(--border-strong)' }}
-                          >
-                            {notes.map((n) => (
-                              <div
-                                key={n.id}
-                                className="rounded-lg px-2.5 py-2 space-y-1"
-                                style={{ backgroundColor: 'var(--bg-chrome)' }}
+                              <td
+                                className="py-3 px-4 whitespace-nowrap tabular-nums"
+                                style={{ color: 'var(--text-muted)' }}
+                                title={new Date(entry.createdAt).toLocaleString()}
                               >
-                                <div
-                                  className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                                  style={{ color: 'var(--text-muted)' }}
-                                >
-                                  <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                                    {n.authorEmail}
-                                  </span>
-                                  <span
-                                    className="tabular-nums text-[10.5px]"
-                                    title={new Date(n.createdAt).toLocaleString()}
-                                  >
-                                    {formatRelativeTime(n.createdAt)}
-                                  </span>
+                                <div className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                  {formatRelativeTime(entry.createdAt)}
                                 </div>
-                                <p
-                                  className="text-xs whitespace-pre-wrap break-words"
-                                  style={{ color: 'var(--text-secondary)' }}
-                                >
-                                  {n.note}
-                                </p>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                                <div className="text-[10.5px] opacity-80">
+                                  {new Date(entry.createdAt).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </div>
+                              </td>
 
-                        {isComposerOpen && (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              void handleAddAuditNote(entry.id);
-                            }}
-                            className="rounded-lg border p-2.5 space-y-2"
-                            style={{
-                              backgroundColor: 'var(--bg-chrome)',
-                              borderColor: 'var(--border-strong)',
-                            }}
-                          >
-                            <textarea
-                              value={noteDraft}
-                              onChange={(e) => setNoteDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                                  e.preventDefault();
-                                  void handleAddAuditNote(entry.id);
-                                } else if (e.key === 'Escape') {
-                                  setOpenNoteEntryId(null);
-                                  setNoteDraft('');
-                                }
-                              }}
-                              rows={2}
-                              maxLength={MAX_AUDIT_NOTE_LENGTH}
-                              placeholder="Add context or follow-up note for this audit entry…"
-                              autoFocus
-                              disabled={isSavingNote}
-                              className="w-full rounded-md border px-2.5 py-1.5 text-xs outline-none resize-y"
-                              style={{
-                                backgroundColor: 'var(--bg-surface)',
-                                borderColor: 'var(--border-strong)',
-                                color: 'var(--text-primary)',
-                              }}
-                            />
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                                Author: {user.email}
-                                {noteDraft.length > 1500 && (
-                                  <span className="ml-2 tabular-nums">
-                                    ({noteDraft.length}/{MAX_AUDIT_NOTE_LENGTH})
-                                  </span>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <span
+                                  className="px-1.5 py-0.5 rounded font-mono text-[10.5px] font-medium inline-block"
+                                  style={{
+                                    backgroundColor: isDanger
+                                      ? 'rgba(220, 38, 38, 0.1)'
+                                      : isUserChange
+                                      ? 'var(--accent-subtle)'
+                                      : 'var(--bg-chrome)',
+                                    color: isDanger
+                                      ? 'var(--danger)'
+                                      : isUserChange
+                                      ? 'var(--accent)'
+                                      : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {entry.action}
+                                </span>
+                              </td>
+
+                              <td className="py-3 px-3 font-medium" style={{ color: 'var(--text-primary)' }}>
+                                {entry.summary}
+                              </td>
+
+                              <td className="py-3 px-3">
+                                {detailPairs.length > 0 ? (
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {detailPairs.map(([key, val]) => {
+                                      const formatted =
+                                        val &&
+                                        typeof val === 'object' &&
+                                        'from' in (val as Record<string, unknown>) &&
+                                        'to' in (val as Record<string, unknown>)
+                                          ? `${key}: ${String((val as Record<string, unknown>).from)} → ${String((val as Record<string, unknown>).to)}`
+                                          : `${key}: ${typeof val === 'object' ? JSON.stringify(val) : String(val)}`;
+                                      return (
+                                        <span
+                                          key={key}
+                                          className="px-1.5 py-0.5 rounded text-[10.5px] font-mono"
+                                          style={{
+                                            backgroundColor: 'var(--bg-chrome)',
+                                            color: 'var(--text-secondary)',
+                                          }}
+                                        >
+                                          {formatted}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  <span style={{ color: 'var(--text-muted)' }}>—</span>
                                 )}
-                              </span>
-                              <div className="flex items-center gap-1.5">
+                              </td>
+
+                              <td
+                                className="py-3 px-3 whitespace-nowrap"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {entry.actorEmail}
+                              </td>
+
+                              <td
+                                className="py-3 px-3 max-w-[280px] truncate"
+                                style={{ color: 'var(--text-muted)' }}
+                                title={entry.targetLabel ?? undefined}
+                              >
+                                {entry.targetLabel || '—'}
+                              </td>
+
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setOpenNoteEntryId(null);
-                                    setNoteDraft('');
+                                    if (isComposerOpen) {
+                                      setOpenNoteEntryId(null);
+                                      setNoteDraft('');
+                                    } else {
+                                      setOpenNoteEntryId(entry.id);
+                                      setNoteDraft('');
+                                    }
                                   }}
-                                  disabled={isSavingNote}
-                                  className="touch-action-btn px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer"
+                                  className="touch-action-btn inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
                                   style={{
-                                    backgroundColor: 'var(--bg-surface)',
-                                    borderColor: 'var(--border-strong)',
-                                    color: 'var(--text-secondary)',
+                                    backgroundColor: isComposerOpen ? 'var(--accent-subtle)' : 'var(--bg-surface)',
+                                    borderColor: isComposerOpen ? 'var(--accent)' : 'var(--border-strong)',
+                                    color: isComposerOpen ? 'var(--accent)' : 'var(--text-secondary)',
                                   }}
                                 >
-                                  Cancel
+                                  <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Add note</span>
+                                  {notes.length > 0 && (
+                                    <span className="opacity-75 tabular-nums">({notes.length})</span>
+                                  )}
                                 </button>
-                                <button
-                                  type="submit"
-                                  disabled={isSavingNote || !noteDraft.trim()}
-                                  className="touch-action-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer disabled:opacity-50"
-                                  style={{
-                                    backgroundColor: 'var(--accent)',
-                                    color: '#ffffff',
-                                  }}
-                                >
-                                  {isSavingNote && <Loader2 className="w-3 h-3 animate-spin" />}
-                                  <span>Save note</span>
-                                </button>
-                              </div>
-                            </div>
-                          </form>
-                        )}
-                      </div>
-                    );
-                  })}
+                              </td>
+                            </tr>
+
+                            {hasSubRow && (
+                              <tr style={{ backgroundColor: 'var(--bg-surface)' }}>
+                                <td colSpan={7} className="pt-0 pb-3.5 px-4">
+                                  <div
+                                    className="pl-3.5 border-l-2 space-y-2 max-w-4xl"
+                                    style={{ borderColor: 'var(--border-strong)' }}
+                                  >
+                                    {notes.map((n) => (
+                                      <div
+                                        key={n.id}
+                                        className="rounded-lg px-3 py-2 space-y-1"
+                                        style={{ backgroundColor: 'var(--bg-chrome)' }}
+                                      >
+                                        <div
+                                          className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                                          style={{ color: 'var(--text-muted)' }}
+                                        >
+                                          <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                                            {n.authorEmail}
+                                          </span>
+                                          <span
+                                            className="tabular-nums text-[10.5px]"
+                                            title={new Date(n.createdAt).toLocaleString()}
+                                          >
+                                            {formatRelativeTime(n.createdAt)}
+                                          </span>
+                                        </div>
+                                        <p
+                                          className="text-xs whitespace-pre-wrap break-words"
+                                          style={{ color: 'var(--text-secondary)' }}
+                                        >
+                                          {n.note}
+                                        </p>
+                                      </div>
+                                    ))}
+
+                                    {isComposerOpen && (
+                                      <form
+                                        onSubmit={(e) => {
+                                          e.preventDefault();
+                                          void handleAddAuditNote(entry.id);
+                                        }}
+                                        className="rounded-lg border p-2.5 space-y-2"
+                                        style={{
+                                          backgroundColor: 'var(--bg-chrome)',
+                                          borderColor: 'var(--border-strong)',
+                                        }}
+                                      >
+                                        <textarea
+                                          value={noteDraft}
+                                          onChange={(e) => setNoteDraft(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                                              e.preventDefault();
+                                              void handleAddAuditNote(entry.id);
+                                            } else if (e.key === 'Escape') {
+                                              setOpenNoteEntryId(null);
+                                              setNoteDraft('');
+                                            }
+                                          }}
+                                          rows={2}
+                                          maxLength={MAX_AUDIT_NOTE_LENGTH}
+                                          placeholder="Add context or follow-up note for this audit entry…"
+                                          autoFocus
+                                          disabled={isSavingNote}
+                                          className="w-full rounded-md border px-2.5 py-1.5 text-xs outline-none resize-y"
+                                          style={{
+                                            backgroundColor: 'var(--bg-surface)',
+                                            borderColor: 'var(--border-strong)',
+                                            color: 'var(--text-primary)',
+                                          }}
+                                        />
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                            Author: {user.email}
+                                            {noteDraft.length > 1500 && (
+                                              <span className="ml-2 tabular-nums">
+                                                ({noteDraft.length}/{MAX_AUDIT_NOTE_LENGTH})
+                                              </span>
+                                            )}
+                                          </span>
+                                          <div className="flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenNoteEntryId(null);
+                                                setNoteDraft('');
+                                              }}
+                                              disabled={isSavingNote}
+                                              className="touch-action-btn px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer"
+                                              style={{
+                                                backgroundColor: 'var(--bg-surface)',
+                                                borderColor: 'var(--border-strong)',
+                                                color: 'var(--text-secondary)',
+                                              }}
+                                            >
+                                              Cancel
+                                            </button>
+                                            <button
+                                              type="submit"
+                                              disabled={isSavingNote || !noteDraft.trim()}
+                                              className="touch-action-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                                              style={{
+                                                backgroundColor: 'var(--accent)',
+                                                color: '#ffffff',
+                                              }}
+                                            >
+                                              {isSavingNote && <Loader2 className="w-3 h-3 animate-spin" />}
+                                              <span>Save note</span>
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </form>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>
           </div>
         )}
+        </div>
       </main>
 
       {planDialogUser && (() => {

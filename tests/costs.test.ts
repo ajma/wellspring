@@ -70,7 +70,7 @@ describe('Admin resource cost & margin calculator', () => {
     expect(Math.round(calculateMonthlyStripeFees(10, 0) * 100) / 100).toBe(1.41);
   });
 
-  it('simulates 100 free + 10 plus users cleanly with healthy margins', () => {
+  it('simulates 100 free + 10 plus users cleanly with healthy margins and R2/KV split', () => {
     const sim = simulateScaleEconomics({
       freeUsers: 100,
       plusUsers: 10,
@@ -80,6 +80,45 @@ describe('Admin resource cost & margin calculator', () => {
     expect(sim.revenue.arrUsd).toBe(480);
     expect(sim.margins.netProfitAnnualUsd).toBeGreaterThan(350);
     expect(sim.margins.grossMarginPct).toBeGreaterThan(75);
+    expect(sim.usage.r2ContentEstimatedBytes).toBeGreaterThan(0);
+    expect(sim.usage.opsDbEstimatedBytes).toBeGreaterThan(0);
+    expect(sim.usage.estKvReads30d).toBeGreaterThan(0);
+    expect(sim.lineItems.some((i) => i.id === 'r2_storage')).toBe(true);
+    expect(sim.lineItems.some((i) => i.id === 'kv_cache')).toBe(true);
+    // Core DB metadata stays far smaller than gzipped R2 bodies
+    expect(sim.usage.mainDbEstimatedBytes).toBeLessThan(sim.usage.r2ContentEstimatedBytes ?? 0);
+  });
+
+  it('computes KV edge cache overages when exceeding free allowances', () => {
+    const gb = 1024 * 1024 * 1024;
+    const report = buildAdminCostsReport({
+      totalUsers: 2_000,
+      freeUsers: 1_500,
+      plusUsers: 400,
+      proUsers: 100,
+      activeUsers30d: 1_800,
+      totalFeeds: 2_000,
+      totalArticles: 500_000,
+      articlesLast30d: 50_000,
+      mainDbEstimatedBytes: 700 * 1024 * 1024,
+      avgArticleDiskBytes: 1_200,
+      userArticlesUpdated30d: 400_000,
+      telemetryEventsTotal: 1_000_000,
+      telemetryEvents30d: 200_000,
+      analyticsDbEstimatedBytes: 300 * 1024 * 1024,
+      kvEstimatedBytes: 3 * gb, // 2 GB over 1 GB included -> $1.00/mo
+      estKvReads30d: 14_000_000, // 4M over 10M included -> $2.00/mo
+      estKvWrites30d: 1_500_000, // 0.5M over 1M included -> $2.50/mo
+      estWorkerRequests30d: 5_000_000,
+      estD1Reads30d: 1_000_000_000,
+      estD1Writes30d: 5_000_000,
+    });
+
+    const kvLine = report.lineItems.find((i) => i.id === 'kv_cache');
+    expect(kvLine).toBeDefined();
+    expect(kvLine?.monthlyUsd).toBe(5.5);
+    expect(kvLine?.isOverage).toBe(true);
+    expect(report.costs.cloudflareOverageMonthlyUsd).toBe(5.5);
   });
 
   it('factors partial and 100% comped user discounts into revenue, Stripe fees, and margins', () => {

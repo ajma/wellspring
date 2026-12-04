@@ -203,7 +203,13 @@ async function createAdminTestHarness() {
     },
   } as unknown as D1Database;
 
-  const env: Env = { DB: db, ANALYTICS_DB: db };
+  const env: Env = {
+    DB: db,
+    ANALYTICS_DB: db,
+    OPS_DB: db,
+    CONTENT_BUCKET: undefined as unknown as R2Bucket,
+    CACHE_KV: undefined as unknown as KVNamespace,
+  };
   const headers = {
     Cookie: `wellspring_session=${rawToken}`,
     'Content-Type': 'application/json',

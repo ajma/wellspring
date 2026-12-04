@@ -66,6 +66,8 @@ export interface AdminUserRow {
   planExpiresAt: number | null;
   discountPercent: number;
   createdAt: number;
+  lastLoginAt: number | null;
+  lastActiveAt: number | null;
   feedsCount: number;
   foldersCount: number;
   tagsCount: number;
@@ -95,7 +97,7 @@ export function computeDiscountedAnnualPrice(plan: PlanTier, discountPercent: nu
   return Math.round(base * (1 - pct / 100) * 100) / 100;
 }
 
-export type AdminAuditTargetType = 'user' | 'feed' | 'system';
+export type AdminAuditTargetType = 'user' | 'feed' | 'system' | 'config' | 'support';
 
 export type AdminAuditAction =
   | 'user.plan_updated'
@@ -106,7 +108,84 @@ export type AdminAuditAction =
   | 'user.deleted'
   | 'feed.force_refreshed'
   | 'maintenance.cron_run'
-  | 'maintenance.sessions_pruned';
+  | 'maintenance.sessions_pruned'
+  | 'config.updated'
+  | 'config.reset'
+  | 'support.replied'
+  | 'support.status_updated'
+  | 'support.note_added';
+
+export type SupportTicketStatus = 'open' | 'pending' | 'closed';
+export type SupportMessageDirection = 'inbound' | 'outbound' | 'note';
+
+export interface SupportAttachment {
+  filename: string;
+  mimeType: string;
+  size: number;
+}
+
+export interface SupportTicketSummary {
+  id: string;
+  ticketNumber: number;
+  senderEmail: string;
+  senderName: string | null;
+  recipientEmail: string;
+  subject: string;
+  status: SupportTicketStatus;
+  source: 'email' | 'web';
+  matchedUserId: string | null;
+  unreadCount: number;
+  messageCount: number;
+  lastMessagePreview: string | null;
+  lastMessageAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SupportMessageItem {
+  id: string;
+  ticketId: string;
+  direction: SupportMessageDirection;
+  senderEmail: string;
+  senderName: string | null;
+  recipientEmail: string | null;
+  subject: string | null;
+  bodyText: string;
+  emailMessageId: string | null;
+  inReplyTo: string | null;
+  attachments: SupportAttachment[];
+  deliveryStatus: string | null;
+  createdAt: number;
+}
+
+export interface SupportMatchedUser {
+  id: string;
+  email: string;
+  username: string;
+  plan: PlanTier;
+  planStatus: PlanStatus;
+  discountPercent: number;
+  feedsCount: number;
+  lastLoginAt: number | null;
+  createdAt: number;
+}
+
+export interface SupportTicketDetail {
+  ticket: SupportTicketSummary;
+  messages: SupportMessageItem[];
+  matchedUser: SupportMatchedUser | null;
+}
+
+export interface SupportInboxResponse {
+  tickets: SupportTicketSummary[];
+  counts: {
+    open: number;
+    pending: number;
+    closed: number;
+    unread: number;
+  };
+  supportEmail: string;
+}
 
 export const MAX_AUDIT_NOTE_LENGTH = 2000;
 
